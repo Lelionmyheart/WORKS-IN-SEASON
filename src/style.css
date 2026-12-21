@@ -1,5 +1,5 @@
 /* ==========================================================================
-   THE SEASONS EXPRESS · 轻松 / 简约 / 暖奶油色调 UI
+   WORKS IN SEASON · 轻松 / 简约 / 暖奶油色调 UI
    ========================================================================== */
 :root {
   --cream: #F7F3EB;
@@ -51,6 +51,9 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 }
 #station-nav { display: flex; gap: 6px; }
 #station-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--line);
   background: rgba(251, 246, 236, 0.7);
   color: var(--ink-soft);
@@ -61,21 +64,31 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   transition: all 0.25s ease;
   font-family: inherit;
 }
-#station-nav button:hover { color: var(--ink); border-color: var(--ink-soft); transform: translateY(-1px); }
+#station-nav button:hover { color: var(--ink); border-color: var(--theme, var(--ink-soft)); transform: translateY(-1px); }
 #station-nav button.active {
-  background: var(--ink);
-  color: var(--paper);
-  border-color: var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--theme, var(--ink));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme, #d98e6c) 35%, transparent);
 }
-#station-nav button .no { font-weight: 700; margin-right: 4px; }
+#station-nav button .no { font-weight: 700; }
+.nav-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
 
 /* ---- 3D 站点胶囊标签 ------------------------------------------------------ */
 #labels { position: fixed; inset: 0; pointer-events: none; z-index: 15; transition: opacity 0.4s ease; }
 .station-label {
   position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   transform: translate(-50%, -100%);
   background: rgba(251, 246, 236, 0.88);
-  border: 1px solid var(--line);
+  border: 1px solid var(--theme, var(--line));
   border-radius: 999px;
   padding: 5px 13px;
   font-size: 12px;
@@ -88,7 +101,7 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   backdrop-filter: blur(3px);
 }
 .station-label:hover { background: #fff; transform: translate(-50%, -100%) scale(1.06); }
-.station-label .no { font-weight: 700; color: var(--accent); margin-right: 6px; }
+.station-label .no { font-weight: 700; color: var(--ink); }
 
 /* ---- 底部提示 ------------------------------------------------------------ */
 #hint {
@@ -137,19 +150,45 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 .panel-no {
   font-size: 44px;
   font-weight: 800;
-  color: var(--accent);
+  color: var(--theme, var(--accent));
   line-height: 1;
 }
 .panel-season {
   font-size: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--theme, var(--line));
   border-radius: 999px;
   padding: 3px 12px;
   color: var(--ink-soft);
 }
 #panel h2 { margin: 14px 0 2px; font-size: 24px; }
 .panel-en { margin: 0 0 14px; font-size: 13px; letter-spacing: 0.12em; color: var(--ink-soft); }
-.panel-intro { font-size: 13.5px; line-height: 1.8; color: var(--ink-soft); margin-bottom: 20px; }
+.panel-intro { font-size: 13.5px; line-height: 1.8; color: var(--ink-soft); margin-bottom: 16px; }
+
+/* 双 Tab（01 春 · 教育科技） */
+.panel-tabs {
+  display: none;
+  gap: 8px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.panel-tabs button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.25s ease;
+  font-family: inherit;
+}
+.panel-tabs button:hover { color: var(--ink); border-color: var(--theme, var(--ink-soft)); }
+.panel-tabs button.active {
+  background: var(--theme, var(--ink));
+  border-color: var(--theme, var(--ink));
+  color: #fff;
+}
 
 .panel-works { display: flex; flex-direction: column; gap: 14px; }
 .work-card {
@@ -160,7 +199,9 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   box-shadow: var(--shadow);
 }
 .work-card img { width: 100%; display: block; aspect-ratio: 4 / 3; object-fit: cover; }
-.work-card .wc-body { padding: 12px 14px 14px; }
+/* 04 冬 · 平面与海报：竖版 3:4 作品卡 */
+.panel-works.portrait .work-card img { aspect-ratio: 3 / 4; }
+.work-card .wc-body { padding: 12px 14px 14px; border-top: 2px solid var(--theme, transparent); }
 .work-card .wc-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .work-card .wc-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.6; }
 

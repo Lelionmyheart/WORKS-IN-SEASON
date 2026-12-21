@@ -64,7 +64,7 @@ export function buildPlaceholder(entry) {
 
 const PLACEHOLDERS = {
 
-  // ---- 岛屿底座：圆润岛体 + 浅草坡 + 一角浅蓝水面 ---------------------------
+  // ---- 岛屿底座：圆润岛体 + 四季象限地表 + 一角浅蓝水面 ----------------------
   island(g, entry) {
     const R = entry.radius || 15;
     const pond = entry.pond || { offset: [3.4, 6.2], radius: 3.1 };
@@ -75,6 +75,23 @@ const PLACEHOLDERS = {
     g.add(grass);
     // 草面边缘圆润倒角圈
     g.add(mesh(new THREE.TorusGeometry(R * 0.985, 0.13, 10, 80), std(PALETTE.grassDark), { y: 1.02, rx: Math.PI / 2 }));
+    // 四季象限地表（自然柔和过渡的四色分区，微小高度差防 Z-fighting）
+    const quad = entry.quadrants || {};
+    const patches = [
+      { color: quad.spring || '#D9E4B8', start: -Math.PI / 2 },   // 春 θ 0°~90°
+      { color: quad.summer || '#B2D993', start: 0 },              // 夏 θ -90°~0°
+      { color: quad.autumn || '#E8D3A0', start: Math.PI / 2 },    // 秋 θ -180°~-90°
+      { color: quad.winter || '#EFF4F7', start: Math.PI },        // 冬 θ 90°~180°
+    ];
+    patches.forEach((p, i) => {
+      const patch = mesh(
+        new THREE.CircleGeometry(R * 0.978, 32, p.start, Math.PI / 2),
+        std(p.color, { roughness: 0.95 }),
+        { y: 1.148 + i * 0.003, rx: -Math.PI / 2, name: 'quadrant' },
+      );
+      patch.castShadow = false;
+      g.add(patch);
+    });
     // 清澈浅蓝水面
     const water = mesh(
       new THREE.CircleGeometry(pond.radius, 48),
@@ -133,155 +150,163 @@ const PLACEHOLDERS = {
     });
   },
 
-  // ---- 01 春 · 木质樱花站台 + 展示画架 / 海报立牌 ------------------------------
-  station_poster(g) {
-    // 站台木地板
-    g.add(mesh(RB(2.6, 0.18, 1.9, 0.06), std(PALETTE.woodLight), { y: 0.09, name: 'deck' }));
-    // 双柱 + 樱粉小顶棚
-    const post = new THREE.CylinderGeometry(0.05, 0.06, 1.5, 10);
-    g.add(mesh(post, std(PALETTE.woodDark), { x: -0.95, y: 0.85, z: -0.6 }));
-    g.add(mesh(post, std(PALETTE.woodDark), { x: 0.95, y: 0.85, z: -0.6 }));
-    g.add(mesh(RB(2.4, 0.08, 1.1, 0.03), std(PALETTE.sakura), { y: 1.64, z: -0.55, rx: 0.08, name: 'canopy' }));
-    g.add(mesh(RB(2.44, 0.05, 0.2, 0.02), std(PALETTE.sakuraDeep), { y: 1.56, z: -0.06, name: 'canopy_lip' }));
-    // 海报立牌（带占位贴图）
-    const boardTex = loadImageTexture('', { badge: '01', title: '海报设计', subtitle: 'Posters & Graphic', accent: '#E8A2B4', footer: 'POSTER A · 待替换' });
-    const board = makeSignBoard({ width: 0.85, height: 1.1, texture: boardTex, frameColor: PALETTE.woodDark });
-    board.position.set(-0.62, 0.86, 0.25); board.rotation.y = 0.22;
-    g.add(board);
-    // 展示画架（三腿 + 画板）
-    const leg = new THREE.CylinderGeometry(0.022, 0.028, 1.15, 8);
-    g.add(mesh(leg, std(PALETTE.wood), { x: 0.62, y: 0.56, z: 0.42, rz: 0.16 }));
-    g.add(mesh(leg, std(PALETTE.wood), { x: 0.98, y: 0.56, z: 0.42, rz: -0.16 }));
-    g.add(mesh(leg, std(PALETTE.wood), { x: 0.8, y: 0.56, z: 0.18, rx: -0.3 }));
-    const easelTex = loadImageTexture('', { badge: '01', title: '画架海报', subtitle: 'Easel Board', accent: '#D98E9B', footer: 'EASEL · 待替换' });
-    const easel = makeSignBoard({ width: 0.62, height: 0.82, depth: 0.04, texture: easelTex, frameColor: PALETTE.wood });
-    easel.position.set(0.8, 0.78, 0.36); easel.rotation.x = -0.12; easel.rotation.y = -0.28;
-    g.add(easel);
-    // 小横幅
-    g.add(mesh(RB(1.5, 0.22, 0.04, 0.02), std(PALETTE.paper), { y: 1.34, z: -0.52, name: 'banner' }));
+  // ---- 01 春 · 简约喷泉（#EDB3D0 花簇点缀 + 轻水花） --------------------------
+  fountain(g) {
+    // 广场浅石圆盘
+    g.add(mesh(new THREE.CylinderGeometry(1.5, 1.55, 0.12, 40), std('#EAE0CC'), { y: 0.06, name: 'plaza' }));
+    // 下层水池（双层圆润浅石色）
+    g.add(mesh(new THREE.CylinderGeometry(1.02, 1.08, 0.3, 36), std('#F0E8D8'), { y: 0.27, name: 'fountain_basin' }));
+    g.add(mesh(new THREE.TorusGeometry(1.02, 0.06, 10, 40), std('#E4D9C2'), { y: 0.43, rx: Math.PI / 2 }));
+    // 池内清澈浅蓝水面
+    const water = mesh(
+      new THREE.CircleGeometry(0.92, 36),
+      std(PALETTE.water, { roughness: 0.2, metalness: 0.05 }),
+      { y: 0.4, rx: -Math.PI / 2, name: 'fountain_water' },
+    );
+    water.castShadow = false;
+    g.add(water);
+    // 中央立柱 + 上层小水池
+    g.add(mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.55, 14), std('#F0E8D8'), { y: 0.62 }));
+    g.add(mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.14, 24), std('#F0E8D8'), { y: 0.94, name: 'fountain_tier' }));
+    g.add(mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 28), std('#E4D9C2'), { y: 1.01, rx: Math.PI / 2 }));
+    const water2 = mesh(
+      new THREE.CircleGeometry(0.36, 24),
+      std(PALETTE.water, { roughness: 0.2 }),
+      { y: 0.99, rx: -Math.PI / 2, name: 'fountain_water' },
+    );
+    water2.castShadow = false;
+    g.add(water2);
+    // 顶部小涌泉珠
+    g.add(mesh(new THREE.SphereGeometry(0.07, 12, 10), std(PALETTE.water, { roughness: 0.15 }), { y: 1.08, name: 'fountain_water' }));
+    // 池边柔和粉色花簇（呼应 #EDB3D0）
+    const bloom = new THREE.IcosahedronGeometry(0.09, 1);
+    [[1.25, 0.35], [-0.4, 1.3], [-1.28, -0.3], [0.35, -1.32]].forEach(([fx, fz], i) => {
+      const b = mesh(bloom, std(i % 2 ? '#F2C4DC' : '#EDB3D0', { roughness: 0.95 }), { x: fx, y: 0.16, z: fz, name: 'flower' });
+      b.scale.set(1.3, 0.8, 1.3);
+      g.add(b);
+      g.add(mesh(new THREE.IcosahedronGeometry(0.05, 1), std('#8FB573'), { x: fx * 1.12, y: 0.12, z: fz * 1.12, name: 'shrub' }));
+    });
   },
 
-  // ---- 02 夏 · 海边木栈桥 + 复古街机亭 + 沙滩躺椅 ------------------------------
-  station_game(g) {
-    // 木栈桥平台 + 支柱
-    g.add(mesh(RB(2.8, 0.14, 2.0, 0.04), std(PALETTE.wood), { y: 0.3, name: 'pier' }));
-    const pile = new THREE.CylinderGeometry(0.055, 0.065, 0.5, 8);
-    [[-1.2, -0.8], [1.2, -0.8], [-1.2, 0.8], [1.2, 0.8]].forEach(([px, pz]) => {
-      g.add(mesh(pile, std(PALETTE.woodDark), { x: px, y: 0.05, z: pz }));
+  // ---- 02 夏 · 茂盛大树（#9AD375 明暗绿阶 + 小木凳） ---------------------------
+  big_tree(g) {
+    // 小草坪丘
+    const mound = mesh(new THREE.CylinderGeometry(1.6, 1.75, 0.16, 36), std('#A9D68A'), { y: 0.08, name: 'mound' });
+    g.add(mound);
+    // 微弯粗壮树干（两节错落）
+    g.add(mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.0, 12), std('#8A6742'), { y: 0.55, rz: 0.1, name: 'trunk' }));
+    g.add(mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.8, 12), std('#8A6742'), { x: 0.14, y: 1.35, rz: 0.22, name: 'trunk' }));
+    // 多层次饱满树冠（明暗绿阶）
+    const crown = new THREE.Group();
+    crown.name = 'bigtree_crown';
+    const blob = new THREE.IcosahedronGeometry(0.55, 1);
+    const layers = [
+      [0.2, 2.3, 0, 1.5, '#9AD375'],
+      [0.9, 2.15, 0.35, 1.0, '#8AC565'],
+      [-0.75, 2.2, 0.3, 0.95, '#A9DE85'],
+      [0.1, 2.25, -0.75, 1.05, '#7CB85A'],
+      [-0.35, 2.9, -0.15, 0.9, '#B8E39A'],
+      [0.55, 2.85, 0.55, 0.7, '#9AD375'],
+    ];
+    layers.forEach(([x, y, z, s, c]) => {
+      const b = new THREE.Mesh(blob, std(c, { roughness: 0.95 }));
+      b.position.set(x, y, z);
+      b.scale.setScalar(s);
+      b.castShadow = b.receiveShadow = true;
+      crown.add(b);
     });
-    // 复古街机亭
-    g.add(mesh(RB(0.85, 1.35, 0.7, 0.05), std(PALETTE.teal), { x: -0.7, y: 1.05, z: -0.45, name: 'arcade' }));
-    g.add(mesh(RB(0.95, 0.16, 0.8, 0.04), std(PALETTE.red), { x: -0.7, y: 1.8, z: -0.45, name: 'arcade_top' }));
-    const screenTex = loadImageTexture('', { width: 512, height: 384, badge: '02', title: '游戏作品', subtitle: 'Game Design', accent: '#5E8B7E', footer: 'ARCADE · 待替换' });
-    const screen = makeSignBoard({ width: 0.6, height: 0.45, depth: 0.03, texture: screenTex, frameColor: '#3E5F56', emissive: 0.9 });
-    screen.position.set(-0.7, 1.28, -0.09); screen.rotation.x = -0.1;
-    g.add(screen);
-    g.add(mesh(RB(0.6, 0.1, 0.3, 0.03), std(PALETTE.red), { x: -0.7, y: 0.85, z: -0.02, rx: 0.25, name: 'controls_deck' }));
-    // 沙滩躺椅 ×2
-    const chair = (x, z, ry) => {
-      const c = new THREE.Group();
-      c.add(mesh(RB(0.45, 0.05, 0.9, 0.02), std(PALETTE.cream), { y: 0.28, rx: -0.12 }));
-      c.add(mesh(RB(0.45, 0.05, 0.5, 0.02), std(PALETTE.cream), { y: 0.5, z: -0.5, rx: -0.9 }));
-      c.add(mesh(RB(0.42, 0.24, 0.05, 0.01), std(PALETTE.woodDark), { y: 0.13, z: 0.32 }));
-      c.add(mesh(RB(0.42, 0.24, 0.05, 0.01), std(PALETTE.woodDark), { y: 0.13, z: -0.32 }));
-      c.position.set(x, 0.1, z); c.rotation.y = ry;
-      g.add(c);
-    };
-    chair(0.75, 0.45, -0.5);
-    chair(1.35, 0.1, -1.1);
-    // 小遮阳伞
-    g.add(mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.3, 8), std(PALETTE.woodDark), { x: 1.1, y: 0.85, z: 0.85 }));
-    g.add(mesh(new THREE.ConeGeometry(0.62, 0.3, 12), std(PALETTE.sakura), { x: 1.1, y: 1.55, z: 0.85, name: 'umbrella' }));
+    g.add(crown);
+    // 小木凳
+    g.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { x: -1.0, y: 0.32, z: 0.75, ry: 0.5, name: 'bench' }));
+    g.add(mesh(RB(0.05, 0.24, 0.24, 0.01), std(PALETTE.woodDark), { x: -1.22, y: 0.2, z: 0.62, ry: 0.5 }));
+    g.add(mesh(RB(0.05, 0.24, 0.24, 0.01), std(PALETTE.woodDark), { x: -0.78, y: 0.2, z: 0.88, ry: 0.5 }));
+    // 圆石点缀
+    g.add(mesh(new THREE.SphereGeometry(0.14, 12, 10), std(PALETTE.stone), { x: 1.15, y: 0.2, z: -0.6, name: 'stone' }));
+    g.add(mesh(new THREE.SphereGeometry(0.1, 12, 10), std(PALETTE.stone), { x: 1.35, y: 0.18, z: -0.35, name: 'stone' }));
   },
 
-  // ---- 03 秋 · 极简木框玻璃工作室 + 长椅 ---------------------------------------
-  station_uiux(g) {
-    g.add(mesh(RB(2.7, 0.16, 1.9, 0.05), std(PALETTE.stone), { y: 0.08, name: 'slab' }));
-    // 木框
-    const frame = std(PALETTE.woodDark);
-    const post = RB(0.07, 1.5, 0.07, 0.02);
-    [[-0.85, -0.55], [0.85, -0.55], [-0.85, 0.55], [0.85, 0.55]].forEach(([px, pz]) => {
-      g.add(mesh(post, frame, { x: px, y: 0.9, z: pz }));
+  // ---- 03 秋 · 丰收的农田（梯田麦浪 + 栅栏南瓜干草卷） ---------------------------
+  farmland(g) {
+    // 错落梯田底座（两层暖土色）
+    g.add(mesh(RB(2.6, 0.22, 1.7, 0.05), std('#D9B77C'), { y: 0.11, name: 'terrace' }));
+    g.add(mesh(RB(1.9, 0.2, 1.25, 0.05), std('#CEA767'), { x: -0.2, y: 0.31, z: -0.15, name: 'terrace' }));
+    // 金黄麦浪（几排饱满的庄稼行，暖杏橘渐变）
+    const wheatGeo = new THREE.SphereGeometry(0.09, 8, 8);
+    const wheatColors = ['#E9B04B', '#E9A763', '#DF9A4E'];
+    for (let row = 0; row < 3; row++) {
+      for (let i = 0; i < 7; i++) {
+        const w = mesh(
+          wheatGeo,
+          std(wheatColors[(row + i) % 3], { roughness: 0.95 }),
+          { x: -0.95 + i * 0.3, y: 0.48 + (row === 2 ? -0.06 : 0), z: -0.55 + row * 0.42, name: 'wheat' },
+        );
+        w.scale.set(0.8, 1.6, 0.8);
+        g.add(w);
+        // 细麦秆
+        g.add(mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.16, 5), std('#C9A25E'), { x: -0.95 + i * 0.3, y: 0.42, z: -0.55 + row * 0.42 }));
+      }
+    }
+    // 矮木栅栏（右侧）
+    const fenceMat = std(PALETTE.woodDark);
+    [-0.5, 0, 0.5].forEach((fz) => {
+      g.add(mesh(RB(0.05, 0.32, 0.05, 0.01), fenceMat, { x: 1.15, y: 0.38, z: fz }));
     });
-    g.add(mesh(RB(1.9, 0.07, 0.07, 0.02), frame, { y: 1.66, z: -0.55 }));
-    g.add(mesh(RB(1.9, 0.07, 0.07, 0.02), frame, { y: 1.66, z: 0.55 }));
-    g.add(mesh(RB(0.07, 0.07, 1.17, 0.02), frame, { x: -0.85, y: 1.66 }));
-    g.add(mesh(RB(0.07, 0.07, 1.17, 0.02), frame, { x: 0.85, y: 1.66 }));
-    // 平屋顶
-    g.add(mesh(RB(2.05, 0.09, 1.35, 0.03), std(PALETTE.cream), { y: 1.74, name: 'roof' }));
-    // 玻璃墙
-    const glass = new THREE.MeshStandardMaterial({
-      color: '#DDEAEA', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.32,
-    });
-    const wallN = mesh(new THREE.PlaneGeometry(1.7, 1.45), glass, { y: 0.9, z: -0.55, name: 'glass' });
-    wallN.material.side = THREE.DoubleSide; wallN.castShadow = false;
-    g.add(wallN);
-    // 内部发光工作台屏幕
-    g.add(mesh(RB(0.9, 0.05, 0.45, 0.02), std(PALETTE.woodLight), { y: 0.62, z: -0.25, name: 'desk' }));
-    const uiTex = loadImageTexture('', { width: 512, height: 384, badge: '03', title: 'UI/UX 设计', subtitle: 'Interface', accent: '#D97F3E', footer: 'STUDIO · 待替换' });
-    const uiScreen = makeSignBoard({ width: 0.66, height: 0.42, depth: 0.03, texture: uiTex, frameColor: '#6B5640', emissive: 0.8 });
-    uiScreen.position.set(0, 0.95, -0.32);
-    g.add(uiScreen);
-    // 长椅
-    g.add(mesh(RB(1.3, 0.07, 0.4, 0.02), std(PALETTE.wood), { x: 0.1, y: 0.42, z: 1.05, name: 'bench_seat' }));
-    g.add(mesh(RB(0.07, 0.34, 0.36, 0.02), frame, { x: -0.45, y: 0.22, z: 1.05 }));
-    g.add(mesh(RB(0.07, 0.34, 0.36, 0.02), frame, { x: 0.65, y: 0.22, z: 1.05 }));
-  },
-
-  // ---- 04 冬 · 红砖校园钟楼 + 暖光复古路灯 --------------------------------------
-  station_edu(g) {
-    g.add(mesh(RB(2.4, 0.18, 1.8, 0.05), std(PALETTE.stone), { y: 0.09, name: 'yard' }));
-    // 红砖塔身
-    g.add(mesh(RB(0.85, 2.1, 0.85, 0.04), std(PALETTE.brick), { y: 1.2, z: -0.3, name: 'tower' }));
-    g.add(mesh(RB(0.95, 0.14, 0.95, 0.03), std(PALETTE.brickDark), { y: 2.3, z: -0.3 }));
-    // 钟面（白盘 + 指针，白色自发光便于冬季识别）
-    const face = mesh(new THREE.CircleGeometry(0.26, 32), glowMat('#FFF6E0', 0.55, 'glow_clock'), { y: 1.86, z: 0.135, name: 'glow_clock' });
-    face.castShadow = false;
-    g.add(face);
-    g.add(mesh(RB(0.035, 0.2, 0.01, 0.005), std(PALETTE.roof), { y: 1.9, z: 0.145 }));
-    g.add(mesh(RB(0.16, 0.035, 0.01, 0.005), std(PALETTE.roof), { y: 1.86, z: 0.145 }));
-    // 尖顶
-    g.add(mesh(new THREE.ConeGeometry(0.62, 0.55, 4), std(PALETTE.roof), { y: 2.65, z: -0.3, ry: Math.PI / 4, name: 'spire' }));
-    // 暖光复古路灯 ×2
-    const lampPost = (x, z) => {
-      const p = new THREE.Group();
-      p.add(mesh(new THREE.CylinderGeometry(0.03, 0.045, 1.45, 10), std('#4A4038'), { y: 0.72 }));
-      p.add(mesh(new THREE.SphereGeometry(0.1, 14, 12), glowMat('#FFD98A', 1.6, 'lamp_street'), { y: 1.5, name: 'lamp_street' }));
-      p.add(mesh(new THREE.ConeGeometry(0.14, 0.12, 10), std('#4A4038'), { y: 1.63 }));
-      p.position.set(x, 0.18, z);
+    g.add(mesh(RB(0.04, 0.05, 1.2, 0.01), fenceMat, { x: 1.15, y: 0.48 }));
+    // 圆滚滚小南瓜 ×3
+    const pumpkin = new THREE.SphereGeometry(0.13, 14, 12);
+    [[0.95, 0.85], [0.65, 0.95], [0.85, 0.55]].forEach(([px, pz], i) => {
+      const p = mesh(pumpkin, std(i === 1 ? '#DF8A3E' : '#E9A763', { roughness: 0.8 }), { x: px, y: 0.32, z: pz, name: 'pumpkin' });
+      p.scale.set(1.15, 0.85, 1.15);
       g.add(p);
-    };
-    lampPost(-0.95, 0.55);
-    lampPost(0.95, 0.55);
-    // 门
-    g.add(mesh(RB(0.34, 0.6, 0.05, 0.02), std(PALETTE.woodDark), { y: 0.48, z: 0.14, name: 'door' }));
+      g.add(mesh(new THREE.CylinderGeometry(0.015, 0.025, 0.07, 6), std('#7CB85A'), { x: px, y: 0.44, z: pz }));
+    });
+    // 干草卷
+    const hay = mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.28, 14), std('#E4C375', { roughness: 0.95 }), { x: -1.05, y: 0.4, z: 0.7, rz: Math.PI / 2, ry: 0.4, name: 'hay' });
+    g.add(hay);
+    g.add(mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 14), std('#E4C375'), { x: -0.7, y: 0.38, z: 0.85, rz: Math.PI / 2, ry: -0.3, name: 'hay' }));
   },
 
-  // ---- 05 冬 · 雪夜小木屋 + 圆顶天文台 + 发光控制台 ------------------------------
-  station_python(g) {
-    g.add(mesh(RB(2.6, 0.16, 1.9, 0.05), std('#E8EEF2'), { y: 0.08, name: 'snow_pad' }));
-    // 小木屋
-    g.add(mesh(RB(1.15, 0.85, 0.95, 0.04), std(PALETTE.wood), { x: -0.55, y: 0.58, z: -0.25, name: 'cabin' }));
-    const roofL = mesh(RB(1.3, 0.08, 0.62, 0.02), std(PALETTE.roof), { x: -0.55, y: 1.12, z: -0.47, rx: 0.5 });
-    const roofR = mesh(RB(1.3, 0.08, 0.62, 0.02), std(PALETTE.roof), { x: -0.55, y: 1.12, z: -0.03, rx: -0.5 });
-    g.add(roofL, roofR);
-    // 屋顶积雪
-    g.add(mesh(RB(1.32, 0.06, 0.6, 0.03), std('#F4F8FA'), { x: -0.55, y: 1.19, z: -0.5, rx: 0.5, name: 'snow_roof' }));
-    g.add(mesh(RB(1.32, 0.06, 0.6, 0.03), std('#F4F8FA'), { x: -0.55, y: 1.19, z: 0.0, rx: -0.5, name: 'snow_roof' }));
-    // 暖黄窗
-    g.add(mesh(RB(0.26, 0.26, 0.03, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: -0.32, y: 0.62, z: 0.24, name: 'window_cabin' }));
-    g.add(mesh(RB(0.03, 0.26, 0.26, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: 0.035, y: 0.62, z: -0.25, name: 'window_cabin' }));
-    // 圆顶天文台
-    g.add(mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.75, 20), std(PALETTE.cream), { x: 0.75, y: 0.53, z: -0.35, name: 'observatory' }));
-    const dome = mesh(new THREE.SphereGeometry(0.44, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), std(PALETTE.teal), { x: 0.75, y: 0.9, z: -0.35, name: 'dome' });
-    g.add(dome);
-    g.add(mesh(RB(0.1, 0.1, 0.5, 0.02), std(PALETTE.roof), { x: 0.75, y: 1.15, z: -0.2, rx: -0.5, name: 'telescope' }));
-    // 发光控制台屏幕
-    const consoleTex = loadImageTexture('', { width: 512, height: 384, badge: '05', title: 'Python GUI', subtitle: 'Streamlit Apps', accent: '#7E93B8', footer: 'CONSOLE · 待替换' });
-    const consoleScreen = makeSignBoard({ width: 0.72, height: 0.48, depth: 0.04, texture: consoleTex, frameColor: '#54627A', emissive: 1.0 });
-    consoleScreen.position.set(0.45, 0.72, 0.62); consoleScreen.rotation.x = -0.28; consoleScreen.rotation.y = -0.35;
-    g.add(consoleScreen);
-    g.add(mesh(RB(0.85, 0.34, 0.5, 0.03), std('#8B99AC'), { x: 0.45, y: 0.33, z: 0.6, ry: -0.35, name: 'console_desk' }));
+  // ---- 04 冬 · 落雪的屋子（#94D1ED 冰蓝阴影 + 暖窗路灯 + 海报告示板） --------------
+  snow_house(g) {
+    // 雪地
+    g.add(mesh(RB(2.6, 0.18, 2.1, 0.07), std('#F2F6F9'), { y: 0.09, name: 'snow_pad' }));
+    // 小屋主体（暖木色）
+    g.add(mesh(RB(1.2, 0.85, 1.0, 0.05), std('#C9A87C'), { y: 0.6, z: -0.15, name: 'cabin' }));
+    // 尖顶屋顶（两片）
+    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: -0.4, rx: 0.52, name: 'roof' }));
+    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: 0.1, rx: -0.52, name: 'roof' }));
+    // 厚实圆润积雪（边缘微垂，阴影带浅冰蓝）
+    const snowMat = std('#F6FAFC', { roughness: 0.85 });
+    const snowL = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: -0.42, rx: 0.52, name: 'snow_roof' });
+    const snowR = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: 0.12, rx: -0.52, name: 'snow_roof' });
+    g.add(snowL, snowR);
+    g.add(mesh(RB(1.48, 0.1, 0.12, 0.05), snowMat, { y: 1.44, z: -0.15, name: 'snow_ridge' }));
+    // 烟囱 + 轻烟团
+    g.add(mesh(RB(0.14, 0.4, 0.14, 0.02), std('#B0573F'), { x: 0.35, y: 1.42, z: -0.3, name: 'chimney' }));
+    g.add(mesh(new THREE.SphereGeometry(0.07, 10, 8), std('#FFFFFF', { transparent: true, opacity: 0.75 }), { x: 0.37, y: 1.72, z: -0.3, name: 'smoke' }));
+    g.add(mesh(new THREE.SphereGeometry(0.09, 10, 8), std('#FFFFFF', { transparent: true, opacity: 0.55 }), { x: 0.42, y: 1.88, z: -0.28, name: 'smoke' }));
+    // 暖黄发光窗 ×2（冬季自动提亮）
+    g.add(mesh(RB(0.28, 0.28, 0.04, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: -0.25, y: 0.65, z: 0.37, name: 'window_cabin' }));
+    g.add(mesh(RB(0.04, 0.26, 0.26, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: 0.62, y: 0.65, z: -0.15, name: 'window_cabin' }));
+    // 木门
+    g.add(mesh(RB(0.3, 0.55, 0.05, 0.02), std(PALETTE.woodDark), { x: 0.25, y: 0.46, z: 0.37, name: 'door' }));
+    // 复古小路灯（lamp 关键词）
+    const lamp = new THREE.Group();
+    lamp.add(mesh(new THREE.CylinderGeometry(0.03, 0.045, 1.35, 10), std('#4A4038'), { y: 0.68 }));
+    lamp.add(mesh(new THREE.SphereGeometry(0.1, 14, 12), glowMat('#FFD98A', 1.6, 'lamp_street'), { y: 1.42, name: 'lamp_street' }));
+    lamp.add(mesh(new THREE.ConeGeometry(0.14, 0.12, 10), std('#4A4038'), { y: 1.55 }));
+    lamp.position.set(-1.0, 0.18, 0.7);
+    g.add(lamp);
+    // 海报告示板（竖版 3:4，复用 UV 归一化贴片 + 方向占位图）
+    const posterTex = loadImageTexture('', {
+      width: 480, height: 640, badge: '04', title: '平面与海报',
+      subtitle: 'Print & Posters', accent: '#94D1ED', footer: 'POSTER · 待替换',
+    });
+    const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark });
+    board.position.set(1.05, 0.85, 0.55);
+    board.rotation.y = 0.3;
+    g.add(board);
+    g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 8), std(PALETTE.woodDark), { x: 1.05, y: 0.32, z: 0.52 }));
   },
 
   // ---- 植被 ------------------------------------------------------------------

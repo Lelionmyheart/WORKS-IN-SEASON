@@ -175,8 +175,9 @@ export function initDebugPanel(ctx) {
 
     // 镜头机位
     const fCam = gui.addFolder('⑤ 镜头机位');
-    fCam.add(params, 'seasonPreview', { '01 春·海报': 0, '02 夏·游戏': 1, '03 秋·UI/UX': 2, '04 冬·Web': 3, '05 冬·Python': 4 })
-      .name('选中站点').listen();
+    const stationOptions = {};
+    config.stations.forEach((s, i) => { stationOptions[`${s.id} ${s.seasonLabel}·${s.name}`] = i; });
+    fCam.add(params, 'seasonPreview', stationOptions).name('选中站点').listen();
     fCam.add({ fn: () => cameraApi.previewSeason(params.seasonPreview) }, 'fn').name('预览选中站点季节氛围');
     fCam.add({ fn: () => cameraApi.captureStationCam(params.seasonPreview) }, 'fn').name('设为该站进站镜头 (camPos / camTarget)');
     fCam.add({ fn: () => cameraApi.captureOverview() }, 'fn').name('设为全景初始机位 (overview)');

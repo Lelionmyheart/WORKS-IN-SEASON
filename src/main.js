@@ -1,5 +1,5 @@
 // ============================================================================
-// main.js · THE SEASONS EXPRESS 主场景
+// main.js · WORKS IN SEASON 主场景
 //   渲染器 / 轨道与列车 / 交互状态机（overview → traveling → focused）/
 //   四季环境过渡 / 胶囊标签 / 2D 展板 / 调试面板接入
 // ============================================================================
@@ -27,8 +27,8 @@ renderer.toneMappingExposure = CONFIG.renderer.exposure;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(CONFIG.seasons.overview.bg);
-scene.fog = new THREE.Fog(CONFIG.seasons.overview.fog, CONFIG.seasons.overview.fogNear, CONFIG.seasons.overview.fogFar);
+scene.background = new THREE.Color('#F7F3EB');
+scene.fog = new THREE.Fog('#F7F3EB', CONFIG.seasons.overview.fogNear, CONFIG.seasons.overview.fogFar);
 
 const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 400);
 camera.position.fromArray(CONFIG.overview.camPos);
@@ -138,10 +138,12 @@ function buildTrack() {
 // ============================================================================
 const entries = new Map();       // entryId -> { entry, group, reload }
 const stationRoots = [];         // 供点击拾取
+let surfaceY = 0.94;             // 岛屿草面世界高度（加载后实测，所有地表物体落在草坪上）
 
 async function addEntry(entry, parent) {
   const group = await loadEntry(entry);
-  group.position.fromArray(entry.position);
+  const onLawn = entry.id !== 'island' && !entry.id.startsWith('train_');
+  group.position.set(entry.position[0], entry.position[1] + (onLawn ? surfaceY : 0), entry.position[2]);
   group.rotation.set(rad(entry.rotationDeg[0]), rad(entry.rotationDeg[1]), rad(entry.rotationDeg[2]));
   parent.add(group);
   const rec = { entry, group };
@@ -149,7 +151,7 @@ async function addEntry(entry, parent) {
     const p = rec.group.parent;
     p.remove(rec.group);
     const g = await loadEntry(rec.entry);
-    g.position.fromArray(rec.entry.position);
+    g.position.copy(rec.group.position);
     g.rotation.set(rad(rec.entry.rotationDeg[0]), rad(rec.entry.rotationDeg[1]), rad(rec.entry.rotationDeg[2]));
     p.add(g);
     rec.group = g;
@@ -159,7 +161,14 @@ async function addEntry(entry, parent) {
 }
 
 async function buildWorld() {
-  await addEntry(CONFIG.island, scene);
+  const islandRec = await addEntry(CONFIG.island, scene);
+  // 实测草面高度：地表站点与树木落在草坪上，轨道也随之对齐
+  const grass = islandRec.group.getObjectByName('island_grass');
+  if (grass) {
+    surfaceY = new THREE.Box3().setFromObject(grass).max.y;
+    CONFIG.rail.baseY = surfaceY + 0.1;
+    buildTrack();
+  }
   for (const st of CONFIG.stations) {
     const root = new THREE.Group();
     root.userData.stationIndex = CONFIG.stations.indexOf(st);
@@ -169,6 +178,13 @@ async function buildWorld() {
   }
   for (const v of CONFIG.train.vehicles) await addEntry(v, scene);
   for (const t of CONFIG.trees) await addEntry(t, scene);
+  // 喷泉水雾发射器就位（01 春 · 喷泉顶部）
+  const fountainRec = entries.get('station_spring');
+  if (fountainRec) {
+    const fb = new THREE.Box3().setFromObject(fountainRec.group);
+    const c = fb.getCenter(new THREE.Vector3());
+    particles.setMistPosition(c.x, fb.max.y - 0.15, c.z);
+  }
 }
 
 // ============================================================================
@@ -198,6 +214,7 @@ function updateTrain() {
 // ============================================================================
 const particles = new SeasonParticles(scene, CONFIG.particles.textures);
 let pondMesh = null;
+let crownMesh = null;
 let summerActive = false;
 
 function tweenColor(colorObj, hex, dur) {
@@ -205,11 +222,21 @@ function tweenColor(colorObj, hex, dur) {
   gsap.to(colorObj, { r: c.r, g: c.g, b: c.b, duration: dur, ease: 'sine.inOut' });
 }
 
+// 背景与雾色：奶油白 #F7F3EB 与站点 themeColor 按 15%~25% 柔和混色
+const CREAM = new THREE.Color('#F7F3EB');
+function seasonBaseColor(key) {
+  const st = CONFIG.stations.find((s) => s.season === key);
+  if (!st) return CREAM.clone();
+  return CREAM.clone().lerp(new THREE.Color(st.themeColor), 0.2);
+}
+
 function applySeason(key, dur = 1.6) {
   const s = CONFIG.seasons[key];
   if (!s) return;
-  tweenColor(scene.background, s.bg, dur);
-  tweenColor(scene.fog.color, s.fog, dur);
+  const bg = seasonBaseColor(key);
+  gsap.to(scene.background, { r: bg.r, g: bg.g, b: bg.b, duration: dur, ease: 'sine.inOut' });
+  const fogC = bg.clone().lerp(CREAM, 0.25);
+  gsap.to(scene.fog.color, { r: fogC.r, g: fogC.g, b: fogC.b, duration: dur, ease: 'sine.inOut' });
   gsap.to(scene.fog, { near: s.fogNear, far: s.fogFar, duration: dur, ease: 'sine.inOut' });
   tweenColor(hemi.color, s.hemiSky, dur);
   tweenColor(hemi.groundColor, s.hemiGround, dur);
@@ -221,6 +248,7 @@ function applySeason(key, dur = 1.6) {
     gsap.to(m, { emissiveIntensity: (m.userData.baseEmissive ?? 1) * s.glow, duration: dur });
   });
   particles.setActive(s.particle);
+  particles.setMistActive(key === 'spring');
   summerActive = key === 'summer';
 }
 
@@ -317,20 +345,15 @@ function workImageSrc(work, st) {
   if (work.image) return work.image;
   return makePlaceholderCanvas({
     badge: st.id, title: work.title, subtitle: st.nameEn,
-    accent: '#D98E6C', footer: `${st.name} · 待替换`,
+    accent: st.themeColor || '#D98E6C', footer: `${st.name} · 待替换`,
   }).toDataURL('image/png');
 }
 
-function showPanel(i) {
-  const st = CONFIG.stations[i];
-  document.getElementById('panel-no').textContent = st.id;
-  document.getElementById('panel-season').textContent = `${st.seasonLabel} · ${st.nameEn}`;
-  document.getElementById('panel-title').textContent = st.name;
-  document.getElementById('panel-en').textContent = st.nameEn;
-  document.getElementById('panel-intro').textContent = st.intro;
+function renderWorks(st, works) {
   const worksEl = document.getElementById('panel-works');
   worksEl.innerHTML = '';
-  st.works.forEach((w) => {
+  worksEl.classList.toggle('portrait', !!st.portrait);
+  works.forEach((w) => {
     const card = document.createElement('div');
     card.className = 'work-card';
     const img = document.createElement('img');
@@ -349,6 +372,38 @@ function showPanel(i) {
     card.append(img, body);
     worksEl.appendChild(card);
   });
+}
+
+function showPanel(i) {
+  const st = CONFIG.stations[i];
+  panel.style.setProperty('--theme', st.themeColor || '#D98E6C');
+  document.getElementById('panel-no').textContent = st.id;
+  document.getElementById('panel-season').textContent = `${st.seasonLabel} · ${st.nameEn}`;
+  document.getElementById('panel-title').textContent = st.name;
+  document.getElementById('panel-en').textContent = st.nameEn;
+  document.getElementById('panel-intro').textContent = st.intro;
+
+  // 双 Tab（01 春 · 教育科技：Web 系统 / Python · Streamlit）
+  const tabsEl = document.getElementById('panel-tabs');
+  tabsEl.innerHTML = '';
+  if (st.tabs && st.tabs.length) {
+    tabsEl.style.display = 'flex';
+    const activate = (ti) => {
+      tabsEl.querySelectorAll('button').forEach((b, bi) => b.classList.toggle('active', bi === ti));
+      renderWorks(st, st.tabs[ti].works);
+    };
+    st.tabs.forEach((tab, ti) => {
+      const b = document.createElement('button');
+      b.textContent = tab.label;
+      b.addEventListener('click', () => activate(ti));
+      tabsEl.appendChild(b);
+    });
+    activate(0);
+  } else {
+    tabsEl.style.display = 'none';
+    renderWorks(st, st.works);
+  }
+
   document.getElementById('btn-prev').onclick = () => goToStation((i + CONFIG.stations.length - 1) % CONFIG.stations.length);
   document.getElementById('btn-next').onclick = () => goToStation((i + 1) % CONFIG.stations.length);
   panel.classList.add('open');
@@ -367,19 +422,27 @@ function buildUI() {
   const nav = document.getElementById('station-nav');
   CONFIG.stations.forEach((st, i) => {
     const b = document.createElement('button');
+    b.style.setProperty('--theme', st.themeColor);
+    const dot = document.createElement('span');
+    dot.className = 'nav-dot';
+    dot.style.background = st.themeColor;
     const no = document.createElement('span');
     no.className = 'no';
     no.textContent = st.id;
-    b.append(no, document.createTextNode(st.name));
+    b.append(dot, no, document.createTextNode(`${st.seasonLabel} · ${st.name}`));
     b.addEventListener('click', () => goToStation(i));
     nav.appendChild(b);
 
     const lab = document.createElement('div');
     lab.className = 'station-label';
+    lab.style.setProperty('--theme', st.themeColor);
+    const ldot = document.createElement('span');
+    ldot.className = 'nav-dot';
+    ldot.style.background = st.themeColor;
     const lno = document.createElement('span');
     lno.className = 'no';
     lno.textContent = st.id;
-    lab.append(lno, document.createTextNode(` | ${st.name}`));
+    lab.append(ldot, lno, document.createTextNode(` | ${st.name}`));
     lab.addEventListener('click', () => goToStation(i));
     labelsLayer.appendChild(lab);
     labelEls.push(lab);
@@ -396,7 +459,7 @@ function updateLabels() {
   CONFIG.stations.forEach((st, i) => {
     const el = labelEls[i];
     const m = st.models[0];
-    projV.set(m.position[0], m.position[1] + st.labelHeight, m.position[2]);
+    projV.set(m.position[0], surfaceY + m.position[1] + st.labelHeight, m.position[2]);
     projV.project(camera);
     if (projV.z > 1 || state !== 'overview') {
       el.style.opacity = '0';
@@ -527,6 +590,13 @@ function animate() {
     pondMesh.material.emissiveIntensity = 0;
   }
 
+  // 夏日大树树冠轻微呼吸摆动
+  if (crownMesh) {
+    const sway = summerActive ? 1 : 0.3;
+    crownMesh.rotation.z = Math.sin(t * 0.8) * 0.018 * sway;
+    crownMesh.rotation.x = Math.cos(t * 0.6) * 0.012 * sway;
+  }
+
   updateLabels();
   renderer.render(scene, camera);
 }
@@ -544,10 +614,11 @@ window.addEventListener('resize', () => {
   buildTrack();
   await buildWorld();
   pondMesh = scene.getObjectByName('pond') || null;
+  crownMesh = scene.getObjectByName('bigtree_crown') || null;
   buildUI();
   setupDebug();
   applySeason('overview', 0.1);
   animate();
   window.__SCENE_READY__ = true;
-  console.info('[SEASONS EXPRESS] ready · 按 D 或 URL 加 ?debug=true 打开调试面板');
+  console.info('[WORKS IN SEASON] ready · 按 D 或 URL 加 ?debug=true 打开调试面板');
 })();

@@ -4,14 +4,13 @@
 
 建议文件名与 config.js 中的条目 id 对应：
 
-  island.glb            岛屿底座（含水面）
+  island.glb            岛屿底座（含水面与四季象限地表）
   train_loco.glb        火车头（车头朝向不一致时改条目里的 forwardAxis）
   train_car.glb         车厢（train_car_1 / train_car_2 可共用）
-  station_poster.glb    01 春 · 海报设计站台
-  station_game.glb      02 夏 · 游戏作品站台
-  station_uiux.glb      03 秋 · UI/UX 设计站台
-  station_edu.glb       04 冬 · 教育向 Web 站台
-  station_python.glb    05 冬 · Python GUI 站台
+  station_spring.glb    01 春 · 教育科技（简约喷泉）
+  station_summer.glb    02 夏 · 游戏作品（茂盛大树）
+  station_autumn.glb    03 秋 · 界面与体验（丰收农田）
+  station_winter.glb    04 冬 · 平面与海报（落雪的屋子）
   tree_sakura.glb       樱花树
   tree_palm.glb         棕榈树
   tree_autumn.glb       秋叶树
