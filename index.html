@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>WORKS IN SEASON · 四季作品集</title>
+  <script type="module" crossorigin src="./assets/index-BJdHmsQY.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CqKmg3gM.css">
+</head>
+<body>
+  <!-- 3D 画布由 main.js 注入 #app -->
+  <div id="app"></div>
+
+  <!-- 顶部简约细线导航 -->
+  <header id="topbar">
+    <div class="brand">WORKS IN SEASON</div>
+    <nav id="station-nav"></nav>
+  </header>
+
+  <!-- 3D 站点胶囊标签层 -->
+  <div id="labels"></div>
+
+  <!-- 底部提示 -->
+  <footer id="hint">拖拽旋转 · 滚轮缩放 · 点击任意站点，四季列车即刻进站</footer>
+
+  <!-- 到站 2D 作品集展板 -->
+  <aside id="panel" aria-hidden="true">
+    <button id="panel-close" title="返回全景 (Esc)">×</button>
+    <div class="panel-head">
+      <span class="panel-no" id="panel-no">01</span>
+      <span class="panel-season" id="panel-season">春</span>
+    </div>
+    <h2 id="panel-title">海报设计</h2>
+    <p class="panel-en" id="panel-en">Posters &amp; Graphic</p>
+    <p class="panel-intro" id="panel-intro"></p>
+    <div class="panel-tabs" id="panel-tabs"></div>
+    <div class="panel-works" id="panel-works"></div>
+    <div class="panel-actions">
+      <button id="btn-overview" class="btn primary">返回全景</button>
+      <div class="btn-row">
+        <button id="btn-prev" class="btn">← 上一站</button>
+        <button id="btn-next" class="btn">下一站 →</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 极低调调试入口 -->
+  <button id="debug-btn" title="调试面板 (D)">调试</button>
+
+</body>
+</html>
