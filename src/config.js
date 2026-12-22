@@ -10,7 +10,7 @@ export const CONFIG = {
 
   // ---- 全景初始机位 --------------------------------------------------------
   overview: {
-    camPos: [19, 14.5, 21],
+    camPos: [22, 15.5, 24],
     camTarget: [0, 0.8, 0],
   },
 
@@ -21,6 +21,7 @@ export const CONFIG = {
   },
 
   // ---- 岛屿底座（四象限四季地表） -------------------------------------------
+  // 半径外扩至 18，轨道（≈10）与 4 个站点（≈13.3）之间留出清晰净空
   island: {
     id: 'island',
     modelUrl: '',
@@ -30,15 +31,23 @@ export const CONFIG = {
     position: [0, 0, 0],
     rotationDeg: [0, 0, 0],
     yOffset: 0,
-    radius: 15,
-    pond: { offset: [3.4, 6.2], radius: 3.1 },
-    // 四象限地表色（柔和低饱和，与站点主题色呼应）
+    radius: 18,
+    // 岛心浅湖湾（已避开冬 / 春象限接缝）
+    pond: { offset: [1.4, 0.8], radius: 2.6 },
+    // 四象限地表底色（柔和奶油粉彩调，与站点主题色呼应）
     quadrants: {
-      spring: '#D9E4B8',   // 春浅草（θ 0°~90°）
-      summer: '#B2D993',   // 夏鲜绿（θ -90°~0°）
-      autumn: '#E8D3A0',   // 秋暖麦（θ -180°~-90°）
-      winter: '#EFF4F7',   // 冬淡雪（θ 90°~180°）
+      spring: '#F4D6E4',   // 春 · 浅樱粉奶油花地（θ 0°~90°）
+      summer: '#C6E2A6',   // 夏 · 浅嫩绿草地（θ 270°~360°）
+      autumn: '#EDD3A4',   // 秋 · 浅杏金麦黄地（θ 180°~270°）
+      winter: '#F5F9FC',   // 冬 · 奶油雪白晕冰蓝（θ 90°~180°）
     },
+  },
+
+  // ---- 地表细节（InstancedMesh 散布 + 雪地脚印） -----------------------------
+  ground: {
+    density: 1,            // 花草 / 落叶 / 雪堆密度倍率（0.5 稀疏 · 1 标准 · 1.5 茂密）
+    // 雪地 3 个小脚印：04 冬雪屋门前开阔雪地，朝铁轨方向走去（全景与进站镜头均无遮挡）
+    footprint: { position: [-9.9, 11.0], rotationDeg: 45 },
   },
 
   // ---- 闭合环形铁轨 --------------------------------------------------------
@@ -90,8 +99,7 @@ export const CONFIG = {
       name: '教育科技', nameEn: 'EdTech Systems',
       themeColor: '#EDB3D0',
       trackT: 0.125,
-      labelHeight: 2.9,
-      camPos: [13.9, 4.9, 13.7], camTarget: [8.2, 1.9, 8.2],
+      camPos: [13.0, 3.4, 13.0], camTarget: [9.4, 1.9, 9.4],
       intro: '为课堂与自学场景打造的教育科技产品，从 Web 系统到 Python 桌面工具，稳定、清晰、好维护。',
       tabs: [
         {
@@ -116,7 +124,7 @@ export const CONFIG = {
         {
           id: 'station_spring', modelUrl: '', placeholderType: 'fountain',
           targetHeight: 1.7, scaleMultiplier: 1,
-          position: [8.2, 0, 8.2], rotationDeg: [0, 45, 0], yOffset: 0,
+          position: [9.4, 0, 9.4], rotationDeg: [0, 45, 0], yOffset: 0,
         },
       ],
     },
@@ -125,8 +133,7 @@ export const CONFIG = {
       name: '游戏作品', nameEn: 'Games',
       themeColor: '#9AD375',
       trackT: 0.375,
-      labelHeight: 4.2,
-      camPos: [12.4, 4.4, -12.4], camTarget: [8.2, 2.4, -8.2],
+      camPos: [13.0, 3.9, -13.0], camTarget: [9.4, 2.4, -9.4],
       intro: '轻松向的独立小游戏与交互原型，在茂盛的树荫下慢慢打磨手感与关卡。',
       works: [
         { title: '海岛跳跳乐', image: '', desc: '平台跳跃原型 · 关卡与手感打磨' },
@@ -137,7 +144,7 @@ export const CONFIG = {
         {
           id: 'station_summer', modelUrl: '', placeholderType: 'big_tree',
           targetHeight: 3.4, scaleMultiplier: 1,
-          position: [8.2, 0, -8.2], rotationDeg: [0, 135, 0], yOffset: 0,
+          position: [9.4, 0, -9.4], rotationDeg: [0, 135, 0], yOffset: 0,
         },
       ],
     },
@@ -146,8 +153,7 @@ export const CONFIG = {
       name: '界面与体验', nameEn: 'UI / UX',
       themeColor: '#E9A763',
       trackT: 0.625,
-      labelHeight: 2.6,
-      camPos: [-12.4, 4.2, -12.4], camTarget: [-8.2, 1.9, -8.2],
+      camPos: [-13.0, 3.4, -13.0], camTarget: [-9.4, 1.9, -9.4],
       intro: '克制、清晰、有呼吸感的界面与体验设计，像秋收一样把细节一筐筐归置好。',
       works: [
         { title: '手账 App 重设计', image: '', desc: '信息架构梳理 · 设计系统搭建' },
@@ -158,7 +164,7 @@ export const CONFIG = {
         {
           id: 'station_autumn', modelUrl: '', placeholderType: 'farmland',
           targetHeight: 1.5, scaleMultiplier: 1,
-          position: [-8.2, 0, -8.2], rotationDeg: [0, 225, 0], yOffset: 0,
+          position: [-9.4, 0, -9.4], rotationDeg: [0, 225, 0], yOffset: 0,
         },
       ],
     },
@@ -167,8 +173,7 @@ export const CONFIG = {
       name: '平面与海报', nameEn: 'Print & Posters',
       themeColor: '#94D1ED',
       trackT: 0.875,
-      labelHeight: 3.2,
-      camPos: [-12.4, 4.4, 12.4], camTarget: [-8.2, 2.2, 8.2],
+      camPos: [-13.0, 3.7, 13.0], camTarget: [-9.4, 2.2, 9.4],
       portrait: true,
       intro: '以温暖纸感与留白为基调的海报与平面视觉，雪夜小屋里点着灯慢慢画。',
       works: [
@@ -180,7 +185,7 @@ export const CONFIG = {
         {
           id: 'station_winter', modelUrl: '', placeholderType: 'snow_house',
           targetHeight: 2.5, scaleMultiplier: 1,
-          position: [-8.2, 0, 8.2], rotationDeg: [0, 315, 0], yOffset: 0,
+          position: [-9.4, 0, 9.4], rotationDeg: [0, 315, 0], yOffset: 0,
         },
       ],
     },
@@ -189,20 +194,20 @@ export const CONFIG = {
   // ---- 植被（按四季象限聚簇，避开核心主体与铁路视线） --------------------------
   trees: [
     // 春象限 · 樱花
-    { id: 'tree_sakura_1', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 2.3, scaleMultiplier: 1, position: [3.31, 0, 12.36], rotationDeg: [0, 20, 0], yOffset: 0, tint: '#F4BFCB' },
-    { id: 'tree_sakura_2', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 1.9, scaleMultiplier: 1, position: [12.46, 0, 3.34], rotationDeg: [0, 130, 0], yOffset: 0, tint: '#F7CDD6' },
+    { id: 'tree_sakura_1', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 2.3, scaleMultiplier: 1, position: [4.0, 0, 15.0], rotationDeg: [0, 20, 0], yOffset: 0, tint: '#F4BFCB' },
+    { id: 'tree_sakura_2', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 1.9, scaleMultiplier: 1, position: [15.0, 0, 4.1], rotationDeg: [0, 130, 0], yOffset: 0, tint: '#F7CDD6' },
     { id: 'tree_sakura_3', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 1.7, scaleMultiplier: 1, position: [6.3, 0, 2.1], rotationDeg: [0, 260, 0], yOffset: 0, tint: '#F4BFCB' },
     // 夏象限 · 棕榈
-    { id: 'tree_palm_1', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.5, scaleMultiplier: 1, position: [12.46, 0, -3.34], rotationDeg: [0, 0, 0], yOffset: 0 },
-    { id: 'tree_palm_2', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.3, scaleMultiplier: 1, position: [3.31, 0, -12.36], rotationDeg: [0, 80, 0], yOffset: 0 },
+    { id: 'tree_palm_1', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.5, scaleMultiplier: 1, position: [15.0, 0, -4.1], rotationDeg: [0, 0, 0], yOffset: 0 },
+    { id: 'tree_palm_2', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.3, scaleMultiplier: 1, position: [4.0, 0, -15.0], rotationDeg: [0, 80, 0], yOffset: 0 },
     { id: 'tree_palm_3', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.0, scaleMultiplier: 1, position: [4.81, 0, -4.81], rotationDeg: [0, 200, 0], yOffset: 0 },
     // 秋象限 · 秋叶（tint 支持黄 / 橘 / 红微调）
-    { id: 'tree_autumn_1', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.4, scaleMultiplier: 1, position: [-3.31, 0, -12.36], rotationDeg: [0, 40, 0], yOffset: 0, tint: '#E8B04B' },
-    { id: 'tree_autumn_2', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.0, scaleMultiplier: 1, position: [-12.46, 0, -3.34], rotationDeg: [0, 170, 0], yOffset: 0, tint: '#D97F3E' },
+    { id: 'tree_autumn_1', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.4, scaleMultiplier: 1, position: [-4.0, 0, -15.0], rotationDeg: [0, 40, 0], yOffset: 0, tint: '#E8B04B' },
+    { id: 'tree_autumn_2', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.0, scaleMultiplier: 1, position: [-15.0, 0, -4.1], rotationDeg: [0, 170, 0], yOffset: 0, tint: '#D97F3E' },
     { id: 'tree_autumn_3', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 1.8, scaleMultiplier: 1, position: [-4.95, 0, -4.95], rotationDeg: [0, 300, 0], yOffset: 0, tint: '#C95F4A' },
     // 冬象限 · 积雪松树
-    { id: 'tree_pine_1', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1, position: [-3.31, 0, 12.36], rotationDeg: [0, 10, 0], yOffset: 0 },
-    { id: 'tree_pine_2', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1, position: [-12.46, 0, 3.34], rotationDeg: [0, 95, 0], yOffset: 0 },
+    { id: 'tree_pine_1', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1, position: [-4.0, 0, 15.0], rotationDeg: [0, 10, 0], yOffset: 0 },
+    { id: 'tree_pine_2', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1, position: [-15.0, 0, 4.1], rotationDeg: [0, 95, 0], yOffset: 0 },
     { id: 'tree_pine_3', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 1.9, scaleMultiplier: 1, position: [-5.09, 0, 5.09], rotationDeg: [0, 180, 0], yOffset: 0 },
   ],
 

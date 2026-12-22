@@ -223,10 +223,10 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 .btn.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .btn.primary:hover { opacity: 0.88; }
 
-/* ---- 调试按钮 -------------------------------------------------------------- */
+/* ---- 调试按钮（右下角，留安全边距不贴边裁切） -------------------------------- */
 #debug-btn {
   position: fixed;
-  left: 12px; bottom: 12px;
+  right: 14px; bottom: 14px;
   z-index: 40;
   border: 1px solid var(--line);
   background: rgba(251, 246, 236, 0.6);

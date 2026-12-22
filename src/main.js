@@ -10,6 +10,7 @@ import { CONFIG } from './config.js';
 import { loadEntry, glowRegistry } from './loader.js';
 import { SeasonParticles } from './particles.js';
 import { makePlaceholderCanvas } from './textures.js';
+import { buildGroundDetails } from './ground.js';
 import { initDebugPanel } from './debugPanel.js';
 import './style.css';
 
@@ -66,8 +67,9 @@ helperGroup.visible = false;
 scene.add(helperGroup);
 const controlSpheres = [];
 
-const railMat = new THREE.MeshStandardMaterial({ color: '#8B7E6A', roughness: 0.45, metalness: 0.55 });
-const sleeperMat = new THREE.MeshStandardMaterial({ color: '#8A6742', roughness: 0.9 });
+const railMat = new THREE.MeshStandardMaterial({ color: '#A79B87', roughness: 0.3, metalness: 0.72 });
+const sleeperMat = new THREE.MeshStandardMaterial({ color: '#96785A', roughness: 0.9 });
+const ballastMat = new THREE.MeshStandardMaterial({ color: '#D9CFBE', roughness: 0.95, metalness: 0.02 });
 
 function buildTrack() {
   // 清旧
@@ -95,10 +97,19 @@ function buildTrack() {
     trackGroup.add(tube);
   });
 
-  // 枕木：InstancedMesh 沿弧长均布
+  // 道砟路基带：浅米灰弧形碎石带，压扁贴合地面，托住枕木不再像「贴地梯子」
+  const ballastGeo = new THREE.TubeGeometry(curve, N, gauge / 2 + 0.27, 10, true);
+  ballastGeo.translate(0, -CONFIG.rail.baseY, 0);       // 先归到 y≈0 再压扁，避免整体下沉
+  const ballast = new THREE.Mesh(ballastGeo, ballastMat);
+  ballast.scale.y = 0.26;
+  ballast.position.y = CONFIG.rail.baseY - 0.13;        // 顶部略低于枕木底
+  ballast.receiveShadow = true;
+  trackGroup.add(ballast);
+
+  // 枕木：InstancedMesh 沿弧长均布（收细宽度，藏进道砟带）
   const len = curve.getLength();
   const count = Math.floor(len / CONFIG.rail.sleeperSpacing);
-  const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(gauge + 0.3, 0.045, 0.15), sleeperMat, count);
+  const sleepers = new THREE.InstancedMesh(new THREE.BoxGeometry(gauge + 0.24, 0.04, 0.13), sleeperMat, count);
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -138,6 +149,7 @@ function buildTrack() {
 // ============================================================================
 const entries = new Map();       // entryId -> { entry, group, reload }
 const stationRoots = [];         // 供点击拾取
+const labelAnchors = [];         // 每站核心主体 Box3 实测的标签锚点（顶部中心）
 let surfaceY = 0.94;             // 岛屿草面世界高度（加载后实测，所有地表物体落在草坪上）
 
 async function addEntry(entry, parent) {
@@ -175,9 +187,21 @@ async function buildWorld() {
     scene.add(root);
     stationRoots.push(root);
     for (const m of st.models) await addEntry(m, root);
+    // 标签锚点：按站点核心主体 Group 的真实 Box3 计算顶部中心，不用硬编码偏移
+    const sb = new THREE.Box3().setFromObject(root);
+    const sc = sb.getCenter(new THREE.Vector3());
+    labelAnchors.push(new THREE.Vector3(sc.x, sb.max.y + 0.5, sc.z));
   }
   for (const v of CONFIG.train.vehicles) await addEntry(v, scene);
   for (const t of CONFIG.trees) await addEntry(t, scene);
+  // 地表细节：花 / 草 / 落叶 / 雪堆 / 脚印，严格避让轨道、湖湾与站点底座
+  scene.add(buildGroundDetails({
+    R: CONFIG.island.radius,
+    y: surfaceY + 0.005,
+    clear: makeClearance(),
+    density: CONFIG.ground?.density ?? 1,
+    footprint: CONFIG.ground?.footprint,
+  }));
   // 喷泉水雾发射器就位（01 春 · 喷泉顶部）
   const fountainRec = entries.get('station_spring');
   if (fountainRec) {
@@ -188,10 +212,10 @@ async function buildWorld() {
 }
 
 // ============================================================================
-// 列车运动（最短路径 / 车厢跟随 / 双向一致）
+// 列车运动（永远沿车头正向行驶，禁止掉头 / 倒车；车厢按固定弧长顺轨跟随）
 // ============================================================================
 let trainT = 0.15;
-let direction = 1;
+const direction = 1;               // train_loco 正面为 +Z，与 t 递增的巡航方向一致，恒定不反向
 let cruising = true;
 const trainProxy = { t: trainT };
 
@@ -209,6 +233,31 @@ function updateTrain() {
   });
 }
 
+// ---- 净空检测：只允许在「岛面以内 + 轨道安全区以外 + 避开湖湾 / 站点 / 树木」散布 ----
+function makeClearance() {
+  const trackPts = [];
+  for (let i = 0; i < 160; i++) trackPts.push(curve.getPointAt(i / 160));
+  // 站点净空：按核心主体 Box3 实测半径 + 安全边距
+  const stationClear = stationRoots.map((root) => {
+    const b = new THREE.Box3().setFromObject(root);
+    const c = b.getCenter(new THREE.Vector3());
+    const size = b.getSize(new THREE.Vector3());
+    return { x: c.x, z: c.z, r: Math.max(size.x, size.z) / 2 + 0.35 };
+  });
+  const pond = CONFIG.island.pond;
+  const trees = CONFIG.trees.map((t) => ({ x: t.position[0], z: t.position[2] }));
+  const R = CONFIG.island.radius;
+  const TRACK_CLEAR = 0.85;        // 距铁轨中心线至少 trackHalfWidth + 安全边距
+  return (x, z, r = 0.2) => {
+    if (Math.hypot(x, z) + r > R * 0.86) return false;                    // 不贴岛屿外沿
+    for (const p of trackPts) if (Math.hypot(x - p.x, z - p.z) < TRACK_CLEAR + r) return false;
+    for (const s of stationClear) if (Math.hypot(x - s.x, z - s.z) < s.r + r) return false;
+    if (Math.hypot(x - pond.offset[0], z - pond.offset[1]) < pond.radius + 0.7 + r) return false;
+    for (const t of trees) if (Math.hypot(x - t.x, z - t.z) < 0.75 + r) return false;
+    return true;
+  };
+}
+
 // ============================================================================
 // 四季环境切换（GSAP 平滑过渡）
 // ============================================================================
@@ -216,6 +265,7 @@ const particles = new SeasonParticles(scene, CONFIG.particles.textures);
 let pondMesh = null;
 let crownMesh = null;
 let summerActive = false;
+let ripples = [];
 
 function tweenColor(colorObj, hex, dur) {
   const c = new THREE.Color(hex);
@@ -280,28 +330,39 @@ function goToStation(i) {
   hidePanel();
   const st = CONFIG.stations[i];
   const cur = wrap01(trainT);
-  // 最短有符号弧长差 delta ∈ [-0.5, 0.5]
-  let delta = st.trackT - cur;
-  delta -= Math.round(delta);
-  direction = delta >= 0 ? 1 : -1;
+  // 正向剩余弧长：始终沿车头方向绕环形铁轨向前驶到目标站，绝不掉头
+  let delta = (st.trackT - cur + 1) % 1;
+  // 已在目标点极近范围：直接判定到站，不无意义绕满一圈
+  if (delta < 0.004 || delta > 0.996) delta = 0;
   state = 'traveling';
   cruising = false;
   orbit.enabled = false;
   dimUI(true);
   setNavActive(i);
 
-  const dur = 1.3 + Math.abs(delta) * 4.5;
+  const dur = delta === 0 ? 0.6 : 1.3 + delta * 4.5;
   trainProxy.t = cur;
+  // progress 从 currentT 单调推进到 currentT + delta，采样时取模过 0/1 接缝
   gsap.to(trainProxy, {
     t: cur + delta, duration: dur, ease: 'power2.inOut',
     onUpdate: () => { trainT = trainProxy.t; },
   });
+  // 进站定格：整体沿相机右方向偏移，让站点主体视觉居中在左侧空白区（避开右侧面板）
+  const camPos = new THREE.Vector3().fromArray(st.camPos);
+  const camTgt = new THREE.Vector3().fromArray(st.camTarget);
+  const camFwd = camTgt.clone().sub(camPos).normalize();
+  const camRight = new THREE.Vector3().crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
+  const halfW = camPos.distanceTo(camTgt)
+    * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
+  const sideOff = camRight.multiplyScalar(halfW * 0.28);
+  camPos.add(sideOff);
+  camTgt.add(sideOff);
   gsap.to(camera.position, {
-    x: st.camPos[0], y: st.camPos[1], z: st.camPos[2],
+    x: camPos.x, y: camPos.y, z: camPos.z,
     duration: Math.max(1.2, dur * 0.85), ease: 'power2.inOut',
   });
   gsap.to(orbit.target, {
-    x: st.camTarget[0], y: st.camTarget[1], z: st.camTarget[2],
+    x: camTgt.x, y: camTgt.y, z: camTgt.z,
     duration: Math.max(1.2, dur * 0.85), ease: 'power2.inOut',
     onComplete: () => {
       state = 'focused';
@@ -332,7 +393,6 @@ function backToOverview() {
     duration: 1.6, ease: 'power2.inOut',
     onComplete: () => {
       state = 'overview';
-      direction = 1;
       cruising = true;
       orbit.enabled = true;
       dimUI(false);
@@ -458,9 +518,9 @@ const projV = new THREE.Vector3();
 function updateLabels() {
   CONFIG.stations.forEach((st, i) => {
     const el = labelEls[i];
-    const m = st.models[0];
-    projV.set(m.position[0], surfaceY + m.position[1] + st.labelHeight, m.position[2]);
-    projV.project(camera);
+    const anchor = labelAnchors[i];
+    if (!anchor) { el.style.opacity = '0'; return; }
+    projV.copy(anchor).project(camera);
     if (projV.z > 1 || state !== 'overview') {
       el.style.opacity = '0';
       el.style.pointerEvents = 'none';
@@ -590,6 +650,13 @@ function animate() {
     pondMesh.material.emissiveIntensity = 0;
   }
 
+  // 湖湾涟漪：两圈错相位扩散淡出
+  ripples.forEach((r, i) => {
+    const ph = (t * 0.35 + i * 0.5) % 1;
+    r.scale.setScalar(0.45 + ph * 0.62);
+    r.material.opacity = 0.3 * (1 - ph);
+  });
+
   // 夏日大树树冠轻微呼吸摆动
   if (crownMesh) {
     const sway = summerActive ? 1 : 0.3;
@@ -615,6 +682,8 @@ window.addEventListener('resize', () => {
   await buildWorld();
   pondMesh = scene.getObjectByName('pond') || null;
   crownMesh = scene.getObjectByName('bigtree_crown') || null;
+  ripples = [];
+  scene.traverse((o) => { if (o.name === 'pond_ripple') ripples.push(o); });
   buildUI();
   setupDebug();
   applySeason('overview', 0.1);

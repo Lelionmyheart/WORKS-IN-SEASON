@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { loadImageTexture, makeSignBoard } from './textures.js';
+import { makeQuadrantTextures, makeSkirtTexture, makePondTexture } from './ground.js';
 
 export const glowRegistry = [];          // 暖光材质列表（冬季统一提亮）
 const GLOW_RE = /glow|window|lamp/i;
@@ -64,48 +65,68 @@ export function buildPlaceholder(entry) {
 
 const PLACEHOLDERS = {
 
-  // ---- 岛屿底座：圆润岛体 + 四季象限地表 + 一角浅蓝水面 ----------------------
+  // ---- 岛屿底座：暖陶土岛体 + 波浪过渡四象限地表 + 岛心浅湖湾 ------------------
   island(g, entry) {
-    const R = entry.radius || 15;
-    const pond = entry.pond || { offset: [3.4, 6.2], radius: 3.1 };
-    // 岛体（奶油砂岩）
-    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.82, 0.9, 64), std(PALETTE.sand), { y: 0.45, name: 'island_base' }));
-    // 草坡（略收分，柔和圆角边）
-    const grass = mesh(new THREE.CylinderGeometry(R * 0.985, R * 0.995, 0.25, 64), std(PALETTE.grass), { y: 1.02, name: 'island_grass' });
+    const R = entry.radius || 18;
+    const pond = entry.pond || { offset: [1.4, 0.8], radius: 2.6 };
+    // 下层底座：柔和暖陶土 / 浅木褐
+    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.84, 0.9, 96), std('#D9BE9C'), { y: 0.45, name: 'island_base' }));
+    // 草面基层（中性米色，承载四季地表贴图圆盘）
+    const grass = mesh(new THREE.CylinderGeometry(R * 0.985, R * 0.995, 0.25, 96), std('#E7DFC9'), { y: 1.02, name: 'island_grass' });
     g.add(grass);
-    // 草面边缘圆润倒角圈
-    g.add(mesh(new THREE.TorusGeometry(R * 0.985, 0.13, 10, 80), std(PALETTE.grassDark), { y: 1.02, rx: Math.PI / 2 }));
-    // 四季象限地表（自然柔和过渡的四色分区，微小高度差防 Z-fighting）
-    const quad = entry.quadrants || {};
-    const patches = [
-      { color: quad.spring || '#D9E4B8', start: -Math.PI / 2 },   // 春 θ 0°~90°
-      { color: quad.summer || '#B2D993', start: 0 },              // 夏 θ -90°~0°
-      { color: quad.autumn || '#E8D3A0', start: Math.PI / 2 },    // 秋 θ -180°~-90°
-      { color: quad.winter || '#EFF4F7', start: Math.PI },        // 冬 θ 90°~180°
-    ];
-    patches.forEach((p, i) => {
-      const patch = mesh(
-        new THREE.CircleGeometry(R * 0.978, 32, p.start, Math.PI / 2),
-        std(p.color, { roughness: 0.95 }),
-        { y: 1.148 + i * 0.003, rx: -Math.PI / 2, name: 'quadrant' },
-      );
-      patch.castShadow = false;
-      g.add(patch);
-    });
-    // 清澈浅蓝水面
+    // 裙边：沿圆周随季节角度平滑渐变（春花边 / 夏草边 / 秋落叶边 / 冬积雪垂边）
+    const skirt = mesh(
+      new THREE.CylinderGeometry(R * 0.99, R * 0.982, 0.34, 128, 1, true),
+      new THREE.MeshStandardMaterial({ map: makeSkirtTexture(entry.quadrants), roughness: 0.92 }),
+      { y: 1.0, name: 'island_skirt' },
+    );
+    skirt.castShadow = false;
+    g.add(skirt);
+    // 四季地表：2048² CanvasTexture + bumpMap，波浪扰动边界 + 宽羽化融合
+    const { map, bump } = makeQuadrantTextures(2048, entry.quadrants);
+    const ground = mesh(
+      new THREE.CircleGeometry(R * 0.975, 128),
+      new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 0.035, roughness: 0.95 }),
+      { y: 1.149, rx: -Math.PI / 2, name: 'quadrant_ground' },
+    );
+    ground.castShadow = false;
+    g.add(ground);
+    // 岛心浅湖湾：浅沙湾底 + 半透明渐变水面 + 涟漪环 + 卵石镶边
+    const [px, pz] = pond.offset;
+    g.add(mesh(
+      new THREE.CircleGeometry(pond.radius + 0.55, 48),
+      std('#EBDDBD', { roughness: 0.95 }),
+      { x: px, y: 1.152, z: pz, rx: -Math.PI / 2, name: 'pond_sand' },
+    ));
     const water = mesh(
       new THREE.CircleGeometry(pond.radius, 48),
-      std(PALETTE.water, { roughness: 0.25, metalness: 0.05, name: '' }),
-      { x: pond.offset[0], y: 1.16, z: pond.offset[1], rx: -Math.PI / 2, name: 'pond' },
+      new THREE.MeshStandardMaterial({ map: makePondTexture(), transparent: true, opacity: 0.92, roughness: 0.18, metalness: 0.05 }),
+      { x: px, y: 1.162, z: pz, rx: -Math.PI / 2, name: 'pond' },
     );
-    water.material.name = 'pond_water';
     water.castShadow = false;
     g.add(water);
-    // 水边沙滩圈
-    g.add(mesh(new THREE.RingGeometry(pond.radius, pond.radius + 0.5, 48), std(PALETTE.sand), { x: pond.offset[0], y: 1.155, z: pond.offset[1], rx: -Math.PI / 2 }));
-    // 点缀圆石
+    // 涟漪环 ×2（main.js 每帧缩放呼吸）
+    for (let i = 0; i < 2; i++) {
+      const ring = mesh(
+        new THREE.TorusGeometry(pond.radius * 0.62, 0.022, 6, 48),
+        new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.28 }),
+        { x: px, y: 1.168, z: pz, rx: Math.PI / 2, name: 'pond_ripple' },
+      );
+      ring.castShadow = false;
+      g.add(ring);
+    }
+    // 圆润小卵石镶边
+    const pebbleGeo = new THREE.SphereGeometry(0.09, 8, 6);
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2;
+      const pr = pond.radius + 0.3 + Math.sin(i * 2.7) * 0.1;
+      const p = mesh(pebbleGeo, std(i % 3 ? '#D9CDB4' : '#C9BFA8', { roughness: 0.9 }), { x: px + Math.cos(a) * pr, y: 1.16, z: pz + Math.sin(a) * pr, ry: a });
+      p.scale.set(0.8 + (i % 4) * 0.18, 0.55, 0.8 + ((i + 2) % 3) * 0.2);
+      g.add(p);
+    }
+    // 点缀圆石（全部位于轨道净空区以内、湖湾之外）
     const stoneGeo = new THREE.SphereGeometry(0.22, 12, 10);
-    [[-5.5, 8.6, 0.26], [8.8, -3.4, 0.2], [-8.2, -5.6, 0.3], [1.8, -6.8, 0.18]].forEach(([sx, sz, s], i) => {
+    [[-4.2, 7.2, 0.26], [7.8, -3.0, 0.2], [-7.2, -4.9, 0.3], [1.9, -6.9, 0.18]].forEach(([sx, sz, s], i) => {
       g.add(mesh(stoneGeo, std(PALETTE.stone), { x: sx, y: 1.1, z: sz, ry: i, name: 'stone' })).children;
       g.children[g.children.length - 1].scale.setScalar(s / 0.22);
     });
@@ -150,34 +171,57 @@ const PLACEHOLDERS = {
     });
   },
 
-  // ---- 01 春 · 简约喷泉（#EDB3D0 花簇点缀 + 轻水花） --------------------------
+  // ---- 01 春 · 简约喷泉（#EDB3D0 花簇点缀 + 活水水面/水柱/涟漪） -----------------
   fountain(g) {
+    // 清澈浅蓝活水材质（微透明带光泽）
+    const waterMat = (op = 0.92) => new THREE.MeshStandardMaterial({
+      color: '#7EC8E3', transparent: true, opacity: op, roughness: 0.12, metalness: 0.08,
+    });
     // 广场浅石圆盘
     g.add(mesh(new THREE.CylinderGeometry(1.5, 1.55, 0.12, 40), std('#EAE0CC'), { y: 0.06, name: 'plaza' }));
     // 下层水池（双层圆润浅石色）
     g.add(mesh(new THREE.CylinderGeometry(1.02, 1.08, 0.3, 36), std('#F0E8D8'), { y: 0.27, name: 'fountain_basin' }));
     g.add(mesh(new THREE.TorusGeometry(1.02, 0.06, 10, 40), std('#E4D9C2'), { y: 0.43, rx: Math.PI / 2 }));
-    // 池内清澈浅蓝水面
-    const water = mesh(
-      new THREE.CircleGeometry(0.92, 36),
-      std(PALETTE.water, { roughness: 0.2, metalness: 0.05 }),
-      { y: 0.4, rx: -Math.PI / 2, name: 'fountain_water' },
-    );
+    // 池内清澈浅蓝水面（高于池底顶面 0.42、低于池沿，不被池体遮挡）
+    const water = mesh(new THREE.CircleGeometry(0.94, 36), waterMat(), { y: 0.45, rx: -Math.PI / 2, name: 'fountain_water' });
     water.castShadow = false;
     g.add(water);
+    // 下层水面同心涟漪环 ×2（main.js 每帧缩放呼吸）
+    for (let i = 0; i < 2; i++) {
+      const ring = mesh(
+        new THREE.TorusGeometry(0.52, 0.014, 6, 36),
+        new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.3 }),
+        { y: 0.455, rx: Math.PI / 2, name: 'pond_ripple' },
+      );
+      ring.castShadow = false;
+      g.add(ring);
+    }
     // 中央立柱 + 上层小水池
     g.add(mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.55, 14), std('#F0E8D8'), { y: 0.62 }));
     g.add(mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.14, 24), std('#F0E8D8'), { y: 0.94, name: 'fountain_tier' }));
     g.add(mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 28), std('#E4D9C2'), { y: 1.01, rx: Math.PI / 2 }));
-    const water2 = mesh(
-      new THREE.CircleGeometry(0.36, 24),
-      std(PALETTE.water, { roughness: 0.2 }),
-      { y: 0.99, rx: -Math.PI / 2, name: 'fountain_water' },
-    );
+    const water2 = mesh(new THREE.CircleGeometry(0.36, 24), waterMat(), { y: 1.008, rx: -Math.PI / 2, name: 'fountain_water' });
     water2.castShadow = false;
     g.add(water2);
-    // 顶部小涌泉珠
-    g.add(mesh(new THREE.SphereGeometry(0.07, 12, 10), std(PALETTE.water, { roughness: 0.15 }), { y: 1.08, name: 'fountain_water' }));
+    // 顶部小涌泉珠 + 中央细水柱
+    g.add(mesh(new THREE.SphereGeometry(0.07, 12, 10), waterMat(0.95), { y: 1.08, name: 'fountain_water' }));
+    const jet = mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.22, 8), waterMat(0.7), { y: 1.06, name: 'fountain_water' });
+    jet.castShadow = false;
+    g.add(jet);
+    // 三道对称水弧：从顶层喷头中心起、落入下层水面（站点朝向 45°，
+    // 本地角 0°/±60° → 世界 45°/105°/-15°，正对进站镜头一后两对称）
+    [0, Math.PI / 3, -Math.PI / 3].forEach((a) => {
+      const dx = Math.cos(a);
+      const dz = Math.sin(a);
+      const arcCurve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(0, 1.1, 0),                        // 顶层蓝色喷头中心
+        new THREE.Vector3(dx * 0.45, 1.3, dz * 0.45),        // 抛物顶点
+        new THREE.Vector3(dx * 0.66, 0.46, dz * 0.66),       // 落入下层水面
+      );
+      const arc = mesh(new THREE.TubeGeometry(arcCurve, 12, 0.014, 6, false), waterMat(0.6), { name: 'fountain_water' });
+      arc.castShadow = false;
+      g.add(arc);
+    });
     // 池边柔和粉色花簇（呼应 #EDB3D0）
     const bloom = new THREE.IcosahedronGeometry(0.09, 1);
     [[1.25, 0.35], [-0.4, 1.3], [-1.28, -0.3], [0.35, -1.32]].forEach(([fx, fz], i) => {
@@ -193,9 +237,12 @@ const PLACEHOLDERS = {
     // 小草坪丘
     const mound = mesh(new THREE.CylinderGeometry(1.6, 1.75, 0.16, 36), std('#A9D68A'), { y: 0.08, name: 'mound' });
     g.add(mound);
-    // 微弯粗壮树干（两节错落）
-    g.add(mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.0, 12), std('#8A6742'), { y: 0.55, rz: 0.1, name: 'trunk' }));
-    g.add(mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.8, 12), std('#8A6742'), { x: 0.14, y: 1.35, rz: 0.22, name: 'trunk' }));
+    // 连续微弯树干（一整根渐细圆柱，无任何接缝）
+    g.add(mesh(
+      new THREE.CylinderGeometry(0.1, 0.2, Math.hypot(0.2, 1.8), 12),
+      std('#8A6742'),
+      { x: 0.1, y: 1.0, rz: Math.atan2(0.2, 1.8), name: 'trunk' },
+    ));
     // 多层次饱满树冠（明暗绿阶）
     const crown = new THREE.Group();
     crown.name = 'bigtree_crown';
@@ -216,10 +263,15 @@ const PLACEHOLDERS = {
       crown.add(b);
     });
     g.add(crown);
-    // 小木凳
-    g.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { x: -1.0, y: 0.32, z: 0.75, ry: 0.5, name: 'bench' }));
-    g.add(mesh(RB(0.05, 0.24, 0.24, 0.01), std(PALETTE.woodDark), { x: -1.22, y: 0.2, z: 0.62, ry: 0.5 }));
-    g.add(mesh(RB(0.05, 0.24, 0.24, 0.01), std(PALETTE.woodDark), { x: -0.78, y: 0.2, z: 0.88, ry: 0.5 }));
+    // 小木凳（凳板 + 对齐两端下方、贴齐草丘顶的支撑腿）
+    const bench = new THREE.Group();
+    bench.position.set(-1.0, 0, 0.75);
+    bench.rotation.y = 0.5;
+    bench.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { y: 0.32, name: 'bench' }));
+    [-0.28, 0.28].forEach((lx) => {
+      bench.add(mesh(RB(0.05, 0.14, 0.24, 0.01), std(PALETTE.woodDark), { x: lx, y: 0.23 }));
+    });
+    g.add(bench);
     // 圆石点缀
     g.add(mesh(new THREE.SphereGeometry(0.14, 12, 10), std(PALETTE.stone), { x: 1.15, y: 0.2, z: -0.6, name: 'stone' }));
     g.add(mesh(new THREE.SphereGeometry(0.1, 12, 10), std(PALETTE.stone), { x: 1.35, y: 0.18, z: -0.35, name: 'stone' }));
@@ -272,39 +324,49 @@ const PLACEHOLDERS = {
     g.add(mesh(RB(2.6, 0.18, 2.1, 0.07), std('#F2F6F9'), { y: 0.09, name: 'snow_pad' }));
     // 小屋主体（暖木色）
     g.add(mesh(RB(1.2, 0.85, 1.0, 0.05), std('#C9A87C'), { y: 0.6, z: -0.15, name: 'cabin' }));
-    // 尖顶屋顶（两片）
-    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: -0.4, rx: 0.52, name: 'roof' }));
-    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: 0.1, rx: -0.52, name: 'roof' }));
-    // 厚实圆润积雪（边缘微垂，阴影带浅冰蓝）
+    // 尖顶屋顶（两片，「^」字人字坡，屋脊朝内、檐口朝下盖住墙体）
+    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: -0.4, rx: -0.52, name: 'roof' }));
+    g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: 0.1, rx: 0.52, name: 'roof' }));
+    // 厚实圆润积雪（随屋坡同向，边缘微垂，阴影带浅冰蓝）
     const snowMat = std('#F6FAFC', { roughness: 0.85 });
-    const snowL = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: -0.42, rx: 0.52, name: 'snow_roof' });
-    const snowR = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: 0.12, rx: -0.52, name: 'snow_roof' });
+    const snowL = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: -0.42, rx: -0.52, name: 'snow_roof' });
+    const snowR = mesh(RB(1.46, 0.14, 0.68, 0.06), snowMat, { y: 1.26, z: 0.12, rx: 0.52, name: 'snow_roof' });
     g.add(snowL, snowR);
     g.add(mesh(RB(1.48, 0.1, 0.12, 0.05), snowMat, { y: 1.44, z: -0.15, name: 'snow_ridge' }));
-    // 烟囱 + 轻烟团
+    // 烟囱 + 轻烟团（从烟囱口稳稳向上飘，逐渐变大变淡）
     g.add(mesh(RB(0.14, 0.4, 0.14, 0.02), std('#B0573F'), { x: 0.35, y: 1.42, z: -0.3, name: 'chimney' }));
-    g.add(mesh(new THREE.SphereGeometry(0.07, 10, 8), std('#FFFFFF', { transparent: true, opacity: 0.75 }), { x: 0.37, y: 1.72, z: -0.3, name: 'smoke' }));
-    g.add(mesh(new THREE.SphereGeometry(0.09, 10, 8), std('#FFFFFF', { transparent: true, opacity: 0.55 }), { x: 0.42, y: 1.88, z: -0.28, name: 'smoke' }));
+    const smokeMat = (op) => new THREE.MeshStandardMaterial({
+      color: '#FFFFFF', transparent: true, opacity: op, roughness: 1, depthWrite: false,
+    });
+    [
+      [0.35, 1.64, -0.3, 0.065, 0.7],    // 贴着烟囱口（烟囱顶 y≈1.62）
+      [0.38, 1.78, -0.29, 0.09, 0.5],
+      [0.43, 1.94, -0.27, 0.115, 0.3],
+    ].forEach(([sx, sy, sz, sr, op]) => {
+      const sm = mesh(new THREE.SphereGeometry(sr, 10, 8), smokeMat(op), { x: sx, y: sy, z: sz, name: 'smoke' });
+      sm.castShadow = false;
+      g.add(sm);
+    });
     // 暖黄发光窗 ×2（冬季自动提亮）
     g.add(mesh(RB(0.28, 0.28, 0.04, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: -0.25, y: 0.65, z: 0.37, name: 'window_cabin' }));
     g.add(mesh(RB(0.04, 0.26, 0.26, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: 0.62, y: 0.65, z: -0.15, name: 'window_cabin' }));
     // 木门
     g.add(mesh(RB(0.3, 0.55, 0.05, 0.02), std(PALETTE.woodDark), { x: 0.25, y: 0.46, z: 0.37, name: 'door' }));
-    // 复古小路灯（lamp 关键词）
+    // 复古小路灯（lamp 关键词，立在雪屋旁地面上，贴地 y = 0）
     const lamp = new THREE.Group();
     lamp.add(mesh(new THREE.CylinderGeometry(0.03, 0.045, 1.35, 10), std('#4A4038'), { y: 0.68 }));
     lamp.add(mesh(new THREE.SphereGeometry(0.1, 14, 12), glowMat('#FFD98A', 1.6, 'lamp_street'), { y: 1.42, name: 'lamp_street' }));
     lamp.add(mesh(new THREE.ConeGeometry(0.14, 0.12, 10), std('#4A4038'), { y: 1.55 }));
-    lamp.position.set(-1.0, 0.18, 0.7);
+    lamp.position.set(-1.35, 0, 0.8);
     g.add(lamp);
-    // 海报告示板（竖版 3:4，复用 UV 归一化贴片 + 方向占位图）
+    // 海报告示板（竖版 3:4，UV 归一化贴片 + 微弱自发光，冬季暗光下也不发黑）
     const posterTex = loadImageTexture('', {
       width: 480, height: 640, badge: '04', title: '平面与海报',
       subtitle: 'Print & Posters', accent: '#94D1ED', footer: 'POSTER · 待替换',
     });
-    const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark });
+    const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark, emissive: 0.45 });
     board.position.set(1.05, 0.85, 0.55);
-    board.rotation.y = 0.3;
+    board.rotation.y = 0;           // 正面朝向冬季进站镜头
     g.add(board);
     g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 8), std(PALETTE.woodDark), { x: 1.05, y: 0.32, z: 0.52 }));
   },
