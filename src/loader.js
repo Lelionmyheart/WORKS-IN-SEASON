@@ -212,15 +212,17 @@ const PLACEHOLDERS = {
     const jet = mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.22, 8), waterMat(0.7), { y: 1.06, name: 'fountain_water' });
     jet.castShadow = false;
     g.add(jet);
-    // 八道等角度对称水弧：以喷泉中心轴为对称中心均匀分布，任何视角都对称。
+    // 四道等角度对称水弧：以喷泉中心轴为对称中心均匀分布，任何视角都对称。
+    // 起始角 45° 对角分布（叠加站点组 45° 旋转后朝向世界坐标轴向），
+    // 与全景/春站镜头视轴错开约 45°，避免一条水弧正对镜头遮住中心。
     // 轨迹在上层圆盘边缘（r≈0.46、盘沿顶 y≈1.05）上方 y≈1.25 处通过，
     // 不穿圆盘/立柱/池沿；落点 r=0.75 在下层水面（r=0.94）范围内。
     const arcProfile = [
       [0.03, 1.14], [0.18, 1.32], [0.38, 1.34],
       [0.55, 1.18], [0.68, 0.85], [0.75, 0.45],
     ];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i / 4) * Math.PI * 2;
       const dx = Math.cos(a);
       const dz = Math.sin(a);
       const arcCurve = new THREE.CatmullRomCurve3(
