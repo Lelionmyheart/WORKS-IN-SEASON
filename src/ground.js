@@ -302,7 +302,7 @@ export function buildGroundDetails({ R = 18, y = 0, clear, density = 1, footprin
       m.setMatrixAt(i, dummy.matrix);
       if (p.color) m.setColorAt(i, col.set(p.color));
     });
-    m.castShadow = true;
+    m.castShadow = false;   // 地表小细节不投影：阴影不可见，却占满阴影图绘制
     m.receiveShadow = true;
     group.add(m);
     return m;

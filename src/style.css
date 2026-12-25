@@ -83,6 +83,8 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 #labels { position: fixed; inset: 0; pointer-events: none; z-index: 15; transition: opacity 0.4s ease; }
 .station-label {
   position: absolute;
+  left: 0;
+  top: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -100,7 +102,7 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   transition: background 0.25s ease, transform 0.25s ease;
   backdrop-filter: blur(3px);
 }
-.station-label:hover { background: #fff; transform: translate(-50%, -100%) scale(1.06); }
+.station-label:hover { background: #fff; }
 .station-label .no { font-weight: 700; color: var(--ink); }
 
 /* ---- 底部提示 ------------------------------------------------------------ */

@@ -69,8 +69,12 @@ const PLACEHOLDERS = {
   island(g, entry) {
     const R = entry.radius || 18;
     const pond = entry.pond || { offset: [1.4, 0.8], radius: 2.6 };
-    // 下层底座：柔和暖陶土 / 浅木褐
-    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.84, 0.9, 96), std('#D9BE9C'), { y: 0.45, name: 'island_base' }));
+    // 岛体：三层土层向下收分（表土 → 深土 → 岩层），给岛屿厚度与漂浮小岛的体积感，
+    // 不再是薄薄一张椭圆碟。总高约 2.0，与 config.island.targetHeight 保持一致，
+    // 归一化缩放 ≈1，半径不被缩掉；草面高度由 main.js 实测，站点/轨道自动对齐。
+    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.88, 0.95, 96), std('#D9BE9C'), { y: 0.475, name: 'island_base' }));
+    g.add(mesh(new THREE.CylinderGeometry(R * 0.88, R * 0.76, 0.38, 96), std('#BE9868'), { y: -0.19, name: 'island_soil' }));
+    g.add(mesh(new THREE.CylinderGeometry(R * 0.76, R * 0.52, 0.42, 96), std('#9E7A52'), { y: -0.59, name: 'island_rock' }));
     // 草面基层（中性米色，承载四季地表贴图圆盘）
     const grass = mesh(new THREE.CylinderGeometry(R * 0.985, R * 0.995, 0.25, 96), std('#E7DFC9'), { y: 1.02, name: 'island_grass' });
     g.add(grass);
@@ -200,7 +204,8 @@ const PLACEHOLDERS = {
     g.add(mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.55, 14), std('#F0E8D8'), { y: 0.62 }));
     g.add(mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.14, 24), std('#F0E8D8'), { y: 0.94, name: 'fountain_tier' }));
     g.add(mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 28), std('#E4D9C2'), { y: 1.01, rx: Math.PI / 2 }));
-    const water2 = mesh(new THREE.CircleGeometry(0.36, 24), waterMat(), { y: 1.008, rx: -Math.PI / 2, name: 'fountain_water' });
+    // 上层水面须高于上层圆盘顶面（y=1.01）才可见，低于盘沿顶（y≈1.05）
+    const water2 = mesh(new THREE.CircleGeometry(0.375, 24), waterMat(), { y: 1.022, rx: -Math.PI / 2, name: 'fountain_water' });
     water2.castShadow = false;
     g.add(water2);
     // 顶部小涌泉珠 + 中央细水柱
@@ -208,20 +213,34 @@ const PLACEHOLDERS = {
     const jet = mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.22, 8), waterMat(0.7), { y: 1.06, name: 'fountain_water' });
     jet.castShadow = false;
     g.add(jet);
-    // 三道对称水弧：从顶层喷头中心起、落入下层水面（站点朝向 45°，
-    // 本地角 0°/±60° → 世界 45°/105°/-15°，正对进站镜头一后两对称）
-    [0, Math.PI / 3, -Math.PI / 3].forEach((a) => {
+    // 四道等角度对称水弧：以喷泉中心轴为对称中心均匀分布，任何视角都对称。
+    // 起始角 45° 对角分布（叠加站点组 45° 旋转后朝向世界坐标轴向），
+    // 与全景/春站镜头视轴错开约 45°，避免一条水弧正对镜头遮住中心。
+    // 轨迹在上层圆盘边缘（r≈0.46、盘沿顶 y≈1.05）上方 y≈1.25 处通过，
+    // 不穿圆盘/立柱/池沿；落点 r=0.75 在下层水面（r=0.94）范围内。
+    const arcProfile = [
+      [0.03, 1.14], [0.18, 1.32], [0.38, 1.34],
+      [0.55, 1.18], [0.68, 0.85], [0.75, 0.45],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const a = Math.PI / 4 + (i / 4) * Math.PI * 2;
       const dx = Math.cos(a);
       const dz = Math.sin(a);
-      const arcCurve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(0, 1.1, 0),                        // 顶层蓝色喷头中心
-        new THREE.Vector3(dx * 0.45, 1.3, dz * 0.45),        // 抛物顶点
-        new THREE.Vector3(dx * 0.66, 0.46, dz * 0.66),       // 落入下层水面
+      const arcCurve = new THREE.CatmullRomCurve3(
+        arcProfile.map(([r, y]) => new THREE.Vector3(dx * r, y, dz * r)),
       );
-      const arc = mesh(new THREE.TubeGeometry(arcCurve, 12, 0.014, 6, false), waterMat(0.6), { name: 'fountain_water' });
+      const arc = mesh(new THREE.TubeGeometry(arcCurve, 24, 0.016, 6, false), waterMat(0.6), { name: 'fountain_water' });
       arc.castShadow = false;
       g.add(arc);
-    });
+      // 落点小涟漪环，标示水弧落入水面
+      const splash = mesh(
+        new THREE.TorusGeometry(0.055, 0.008, 6, 20),
+        new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.35 }),
+        { x: dx * 0.75, y: 0.455, z: dz * 0.75, rx: Math.PI / 2, name: 'fountain_water' },
+      );
+      splash.castShadow = false;
+      g.add(splash);
+    }
     // 池边柔和粉色花簇（呼应 #EDB3D0）
     const bloom = new THREE.IcosahedronGeometry(0.09, 1);
     [[1.25, 0.35], [-0.4, 1.3], [-1.28, -0.3], [0.35, -1.32]].forEach(([fx, fz], i) => {
@@ -366,7 +385,9 @@ const PLACEHOLDERS = {
     });
     const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark, emissive: 0.45 });
     board.position.set(1.05, 0.85, 0.55);
-    board.rotation.y = 0;           // 正面朝向冬季进站镜头
+    // 进站镜头已切向偏移（config 冬站 camPos [-3.8, 6.6, 16.4]），立牌同步转约 88°：
+    // 站点组朝向 -45° + 本地 87.7° ≈ 世界 42.7°，正面正对新镜头，内容可读
+    board.rotation.y = 1.53;
     g.add(board);
     g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 8), std(PALETTE.woodDark), { x: 1.05, y: 0.32, z: 0.52 }));
   },

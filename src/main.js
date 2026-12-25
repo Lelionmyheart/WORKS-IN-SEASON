@@ -23,6 +23,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.renderer.maxPixe
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// 太阳位置固定、绝大多数物体静止：阴影图隔帧更新即可，
+// 列车阴影最多滞后一帧不可察觉，阴影绘制开销减半
+renderer.shadowMap.autoUpdate = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = CONFIG.renderer.exposure;
 document.getElementById('app').appendChild(renderer.domElement);
@@ -32,7 +35,16 @@ scene.background = new THREE.Color('#F7F3EB');
 scene.fog = new THREE.Fog('#F7F3EB', CONFIG.seasons.overview.fogNear, CONFIG.seasons.overview.fogFar);
 
 const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 400);
-camera.position.fromArray(CONFIG.overview.camPos);
+
+// 全景机位：宽屏用 config 的近机位让岛屿占满画面；窄屏（宽高比小）沿视线方向
+// 自动后退，避免岛屿左右被裁掉。aspect ≥ 1.45 时不后退，竖屏最多后退 2.1 倍。
+function overviewCamPos() {
+  const target = new THREE.Vector3().fromArray(CONFIG.overview.camTarget);
+  const pos = new THREE.Vector3().fromArray(CONFIG.overview.camPos);
+  const factor = THREE.MathUtils.clamp(1.45 / (innerWidth / innerHeight), 1, 2.1);
+  return target.clone().add(pos.sub(target).multiplyScalar(factor));
+}
+camera.position.copy(overviewCamPos());
 
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.fromArray(CONFIG.overview.camTarget);
@@ -177,6 +189,9 @@ async function buildWorld() {
   // 实测草面高度：地表站点与树木落在草坪上，轨道也随之对齐
   const grass = islandRec.group.getObjectByName('island_grass');
   if (grass) {
+    // 岛体归一化会平移内层 Group，先更新世界矩阵再实测草面高度，
+    // 否则 Box3 拿到的是未平移的本地坐标，站点/轨道会沉进地表
+    islandRec.group.updateMatrixWorld(true);
     surfaceY = new THREE.Box3().setFromObject(grass).max.y;
     CONFIG.rail.baseY = surfaceY + 0.1;
     buildTrack();
@@ -384,8 +399,9 @@ function backToOverview() {
   focusedStation = -1;
   setNavActive(-1);
   applySeason('overview');
+  const homePos = overviewCamPos();
   gsap.to(camera.position, {
-    x: CONFIG.overview.camPos[0], y: CONFIG.overview.camPos[1], z: CONFIG.overview.camPos[2],
+    x: homePos.x, y: homePos.y, z: homePos.z,
     duration: 1.6, ease: 'power2.inOut',
   });
   gsap.to(orbit.target, {
@@ -401,12 +417,29 @@ function backToOverview() {
 }
 
 // ---- 2D 作品集展板 --------------------------------------------------------------
+const placeholderCache = new Map();
 function workImageSrc(work, st) {
   if (work.image) return work.image;
-  return makePlaceholderCanvas({
-    badge: st.id, title: work.title, subtitle: st.nameEn,
-    accent: st.themeColor || '#D98E6C', footer: `${st.name} · 待替换`,
-  }).toDataURL('image/png');
+  const key = `${st.id}|${work.title}`;
+  if (!placeholderCache.has(key)) {
+    placeholderCache.set(key, makePlaceholderCanvas({
+      badge: st.id, title: work.title, subtitle: st.nameEn,
+      accent: st.themeColor || '#D98E6C', footer: `${st.name} · 待替换`,
+    }).toDataURL('image/png'));
+  }
+  return placeholderCache.get(key);
+}
+
+// 空闲时预生成全部占位图，避免到站瞬间同步画布+PNG 编码造成卡顿
+function prewarmPlaceholders() {
+  const jobs = [];
+  CONFIG.stations.forEach((st) => {
+    const lists = st.tabs ? st.tabs.map((t) => t.works) : [st.works];
+    lists.flat().forEach((w) => { if (!w.image) jobs.push(() => workImageSrc(w, st)); });
+  });
+  const step = () => { const j = jobs.shift(); if (j) { j(); setTimeout(step, 0); } };
+  if (window.requestIdleCallback) requestIdleCallback(step, { timeout: 3000 });
+  else setTimeout(step, 500);
 }
 
 function renderWorks(st, works) {
@@ -519,17 +552,30 @@ function updateLabels() {
   CONFIG.stations.forEach((st, i) => {
     const el = labelEls[i];
     const anchor = labelAnchors[i];
-    if (!anchor) { el.style.opacity = '0'; return; }
-    projV.copy(anchor).project(camera);
-    if (projV.z > 1 || state !== 'overview') {
-      el.style.opacity = '0';
-      el.style.pointerEvents = 'none';
+    if (!anchor || state !== 'overview') {
+      if (el.dataset.hidden !== '1') {
+        el.dataset.hidden = '1';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      }
       return;
     }
-    el.style.opacity = '1';
-    el.style.pointerEvents = 'auto';
-    el.style.left = `${(projV.x * 0.5 + 0.5) * innerWidth}px`;
-    el.style.top = `${(-projV.y * 0.5 + 0.5) * innerHeight}px`;
+    projV.copy(anchor).project(camera);
+    if (projV.z > 1) {
+      if (el.dataset.hidden !== '1') {
+        el.dataset.hidden = '1';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      }
+      return;
+    }
+    if (el.dataset.hidden === '1') {
+      el.dataset.hidden = '';
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+    }
+    // transform 位移不触发重排，比每帧写 left/top 便宜
+    el.style.transform = `translate(${(projV.x * 0.5 + 0.5) * innerWidth}px, ${(-projV.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
   });
 }
 
@@ -625,9 +671,11 @@ function setupDebug() {
 // 渲染循环 / resize
 // ============================================================================
 const clock = new THREE.Clock();
+let frameNo = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+  if ((frameNo++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
 
@@ -685,6 +733,7 @@ window.addEventListener('resize', () => {
   ripples = [];
   scene.traverse((o) => { if (o.name === 'pond_ripple') ripples.push(o); });
   buildUI();
+  prewarmPlaceholders();
   setupDebug();
   applySeason('overview', 0.1);
   animate();
