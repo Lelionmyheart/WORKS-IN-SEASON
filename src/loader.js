@@ -212,20 +212,32 @@ const PLACEHOLDERS = {
     const jet = mesh(new THREE.CylinderGeometry(0.022, 0.03, 0.22, 8), waterMat(0.7), { y: 1.06, name: 'fountain_water' });
     jet.castShadow = false;
     g.add(jet);
-    // 三道对称水弧：从顶层喷头中心起、落入下层水面（站点朝向 45°，
-    // 本地角 0°/±60° → 世界 45°/105°/-15°，正对进站镜头一后两对称）
-    [0, Math.PI / 3, -Math.PI / 3].forEach((a) => {
+    // 八道等角度对称水弧：以喷泉中心轴为对称中心均匀分布，任何视角都对称。
+    // 轨迹在上层圆盘边缘（r≈0.46、盘沿顶 y≈1.05）上方 y≈1.25 处通过，
+    // 不穿圆盘/立柱/池沿；落点 r=0.75 在下层水面（r=0.94）范围内。
+    const arcProfile = [
+      [0.03, 1.14], [0.18, 1.32], [0.38, 1.34],
+      [0.55, 1.18], [0.68, 0.85], [0.75, 0.45],
+    ];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
       const dx = Math.cos(a);
       const dz = Math.sin(a);
-      const arcCurve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(0, 1.1, 0),                        // 顶层蓝色喷头中心
-        new THREE.Vector3(dx * 0.45, 1.3, dz * 0.45),        // 抛物顶点
-        new THREE.Vector3(dx * 0.66, 0.46, dz * 0.66),       // 落入下层水面
+      const arcCurve = new THREE.CatmullRomCurve3(
+        arcProfile.map(([r, y]) => new THREE.Vector3(dx * r, y, dz * r)),
       );
-      const arc = mesh(new THREE.TubeGeometry(arcCurve, 12, 0.014, 6, false), waterMat(0.6), { name: 'fountain_water' });
+      const arc = mesh(new THREE.TubeGeometry(arcCurve, 24, 0.016, 6, false), waterMat(0.6), { name: 'fountain_water' });
       arc.castShadow = false;
       g.add(arc);
-    });
+      // 落点小涟漪环，标示水弧落入水面
+      const splash = mesh(
+        new THREE.TorusGeometry(0.055, 0.008, 6, 20),
+        new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0.35 }),
+        { x: dx * 0.75, y: 0.455, z: dz * 0.75, rx: Math.PI / 2, name: 'fountain_water' },
+      );
+      splash.castShadow = false;
+      g.add(splash);
+    }
     // 池边柔和粉色花簇（呼应 #EDB3D0）
     const bloom = new THREE.IcosahedronGeometry(0.09, 1);
     [[1.25, 0.35], [-0.4, 1.3], [-1.28, -0.3], [0.35, -1.32]].forEach(([fx, fz], i) => {
