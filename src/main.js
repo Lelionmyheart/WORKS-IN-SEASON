@@ -32,7 +32,16 @@ scene.background = new THREE.Color('#F7F3EB');
 scene.fog = new THREE.Fog('#F7F3EB', CONFIG.seasons.overview.fogNear, CONFIG.seasons.overview.fogFar);
 
 const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 400);
-camera.position.fromArray(CONFIG.overview.camPos);
+
+// 全景机位：宽屏用 config 的近机位让岛屿占满画面；窄屏（宽高比小）沿视线方向
+// 自动后退，避免岛屿左右被裁掉。aspect ≥ 1.45 时不后退，竖屏最多后退 2.1 倍。
+function overviewCamPos() {
+  const target = new THREE.Vector3().fromArray(CONFIG.overview.camTarget);
+  const pos = new THREE.Vector3().fromArray(CONFIG.overview.camPos);
+  const factor = THREE.MathUtils.clamp(1.45 / (innerWidth / innerHeight), 1, 2.1);
+  return target.clone().add(pos.sub(target).multiplyScalar(factor));
+}
+camera.position.copy(overviewCamPos());
 
 const orbit = new OrbitControls(camera, renderer.domElement);
 orbit.target.fromArray(CONFIG.overview.camTarget);
@@ -177,6 +186,9 @@ async function buildWorld() {
   // 实测草面高度：地表站点与树木落在草坪上，轨道也随之对齐
   const grass = islandRec.group.getObjectByName('island_grass');
   if (grass) {
+    // 岛体归一化会平移内层 Group，先更新世界矩阵再实测草面高度，
+    // 否则 Box3 拿到的是未平移的本地坐标，站点/轨道会沉进地表
+    islandRec.group.updateMatrixWorld(true);
     surfaceY = new THREE.Box3().setFromObject(grass).max.y;
     CONFIG.rail.baseY = surfaceY + 0.1;
     buildTrack();
@@ -384,8 +396,9 @@ function backToOverview() {
   focusedStation = -1;
   setNavActive(-1);
   applySeason('overview');
+  const homePos = overviewCamPos();
   gsap.to(camera.position, {
-    x: CONFIG.overview.camPos[0], y: CONFIG.overview.camPos[1], z: CONFIG.overview.camPos[2],
+    x: homePos.x, y: homePos.y, z: homePos.z,
     duration: 1.6, ease: 'power2.inOut',
   });
   gsap.to(orbit.target, {

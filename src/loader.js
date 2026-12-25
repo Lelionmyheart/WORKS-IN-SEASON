@@ -69,8 +69,12 @@ const PLACEHOLDERS = {
   island(g, entry) {
     const R = entry.radius || 18;
     const pond = entry.pond || { offset: [1.4, 0.8], radius: 2.6 };
-    // 下层底座：柔和暖陶土 / 浅木褐
-    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.84, 0.9, 96), std('#D9BE9C'), { y: 0.45, name: 'island_base' }));
+    // 岛体：三层土层向下收分（表土 → 深土 → 岩层），给岛屿厚度与漂浮小岛的体积感，
+    // 不再是薄薄一张椭圆碟。总高约 2.0，与 config.island.targetHeight 保持一致，
+    // 归一化缩放 ≈1，半径不被缩掉；草面高度由 main.js 实测，站点/轨道自动对齐。
+    g.add(mesh(new THREE.CylinderGeometry(R, R * 0.88, 0.95, 96), std('#D9BE9C'), { y: 0.475, name: 'island_base' }));
+    g.add(mesh(new THREE.CylinderGeometry(R * 0.88, R * 0.76, 0.38, 96), std('#BE9868'), { y: -0.19, name: 'island_soil' }));
+    g.add(mesh(new THREE.CylinderGeometry(R * 0.76, R * 0.52, 0.42, 96), std('#9E7A52'), { y: -0.59, name: 'island_rock' }));
     // 草面基层（中性米色，承载四季地表贴图圆盘）
     const grass = mesh(new THREE.CylinderGeometry(R * 0.985, R * 0.995, 0.25, 96), std('#E7DFC9'), { y: 1.02, name: 'island_grass' });
     g.add(grass);
@@ -366,7 +370,9 @@ const PLACEHOLDERS = {
     });
     const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark, emissive: 0.45 });
     board.position.set(1.05, 0.85, 0.55);
-    board.rotation.y = 0;           // 正面朝向冬季进站镜头
+    // 进站镜头已切向偏移（config 冬站 camPos [-3.8, 6.6, 16.4]），立牌同步转约 88°：
+    // 站点组朝向 -45° + 本地 87.7° ≈ 世界 42.7°，正面正对新镜头，内容可读
+    board.rotation.y = 1.53;
     g.add(board);
     g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 8), std(PALETTE.woodDark), { x: 1.05, y: 0.32, z: 0.52 }));
   },

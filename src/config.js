@@ -10,8 +10,9 @@ export const CONFIG = {
 
   // ---- 全景初始机位 --------------------------------------------------------
   overview: {
-    camPos: [22, 15.5, 24],
-    camTarget: [0, 0.8, 0],
+    // 拉近机位让岛屿占满画面；窄屏时 main.js 会按宽高比自动后退，避免裁岛
+    camPos: [19.5, 10.5, 21],
+    camTarget: [0, -0.4, 0],
   },
 
   // ---- 渲染 ---------------------------------------------------------------
@@ -26,7 +27,9 @@ export const CONFIG = {
     id: 'island',
     modelUrl: '',
     placeholderType: 'island',
-    targetHeight: 1.15,
+    // 岛体总高（含向下延伸的土层收分）；与 loader.js 岛屿几何实际高度保持一致，
+    // 否则 normalizeInto 等比缩放会连半径一起缩掉
+    targetHeight: 2.0,
     scaleMultiplier: 1,
     position: [0, 0, 0],
     rotationDeg: [0, 0, 0],
@@ -99,7 +102,8 @@ export const CONFIG = {
       name: '教育科技', nameEn: 'EdTech Systems',
       themeColor: '#EDB3D0',
       trackT: 0.125,
-      camPos: [13.0, 3.4, 13.0], camTarget: [9.4, 1.9, 9.4],
+      // 切向偏移机位：从站点侧前方看，列车（内侧轨道）与喷泉左右错开同框，不再互相遮挡
+      camPos: [15.6, 6.2, 3.4], camTarget: [8.7, 2.7, 8.7],
       intro: '为课堂与自学场景打造的教育科技产品，从 Web 系统到 Python 桌面工具，稳定、清晰、好维护。',
       tabs: [
         {
@@ -133,7 +137,7 @@ export const CONFIG = {
       name: '游戏作品', nameEn: 'Games',
       themeColor: '#9AD375',
       trackT: 0.375,
-      camPos: [13.0, 3.9, -13.0], camTarget: [9.4, 2.4, -9.4],
+      camPos: [3.4, 6.8, -15.6], camTarget: [8.7, 3.3, -8.7],
       intro: '轻松向的独立小游戏与交互原型，在茂盛的树荫下慢慢打磨手感与关卡。',
       works: [
         { title: '海岛跳跳乐', image: '', desc: '平台跳跃原型 · 关卡与手感打磨' },
@@ -153,7 +157,8 @@ export const CONFIG = {
       name: '界面与体验', nameEn: 'UI / UX',
       themeColor: '#E9A763',
       trackT: 0.625,
-      camPos: [-13.0, 3.4, -13.0], camTarget: [-9.4, 1.9, -9.4],
+      // 农田占地最宽，机位再拉远一点
+      camPos: [-16.8, 6.4, -3.8], camTarget: [-8.7, 2.7, -8.7],
       intro: '克制、清晰、有呼吸感的界面与体验设计，像秋收一样把细节一筐筐归置好。',
       works: [
         { title: '手账 App 重设计', image: '', desc: '信息架构梳理 · 设计系统搭建' },
@@ -173,7 +178,7 @@ export const CONFIG = {
       name: '平面与海报', nameEn: 'Print & Posters',
       themeColor: '#94D1ED',
       trackT: 0.875,
-      camPos: [-13.0, 3.7, 13.0], camTarget: [-9.4, 2.2, 9.4],
+      camPos: [-3.8, 6.6, 16.4], camTarget: [-8.7, 3.0, 8.7],
       portrait: true,
       intro: '以温暖纸感与留白为基调的海报与平面视觉，雪夜小屋里点着灯慢慢画。',
       works: [
