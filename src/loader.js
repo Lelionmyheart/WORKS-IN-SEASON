@@ -204,7 +204,8 @@ const PLACEHOLDERS = {
     g.add(mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.55, 14), std('#F0E8D8'), { y: 0.62 }));
     g.add(mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.14, 24), std('#F0E8D8'), { y: 0.94, name: 'fountain_tier' }));
     g.add(mesh(new THREE.TorusGeometry(0.42, 0.04, 8, 28), std('#E4D9C2'), { y: 1.01, rx: Math.PI / 2 }));
-    const water2 = mesh(new THREE.CircleGeometry(0.36, 24), waterMat(), { y: 1.008, rx: -Math.PI / 2, name: 'fountain_water' });
+    // 上层水面须高于上层圆盘顶面（y=1.01）才可见，低于盘沿顶（y≈1.05）
+    const water2 = mesh(new THREE.CircleGeometry(0.375, 24), waterMat(), { y: 1.022, rx: -Math.PI / 2, name: 'fountain_water' });
     water2.castShadow = false;
     g.add(water2);
     // 顶部小涌泉珠 + 中央细水柱

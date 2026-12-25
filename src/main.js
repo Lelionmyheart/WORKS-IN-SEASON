@@ -23,6 +23,9 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, CONFIG.renderer.maxPixe
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// 太阳位置固定、绝大多数物体静止：阴影图隔帧更新即可，
+// 列车阴影最多滞后一帧不可察觉，阴影绘制开销减半
+renderer.shadowMap.autoUpdate = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = CONFIG.renderer.exposure;
 document.getElementById('app').appendChild(renderer.domElement);
@@ -414,12 +417,29 @@ function backToOverview() {
 }
 
 // ---- 2D 作品集展板 --------------------------------------------------------------
+const placeholderCache = new Map();
 function workImageSrc(work, st) {
   if (work.image) return work.image;
-  return makePlaceholderCanvas({
-    badge: st.id, title: work.title, subtitle: st.nameEn,
-    accent: st.themeColor || '#D98E6C', footer: `${st.name} · 待替换`,
-  }).toDataURL('image/png');
+  const key = `${st.id}|${work.title}`;
+  if (!placeholderCache.has(key)) {
+    placeholderCache.set(key, makePlaceholderCanvas({
+      badge: st.id, title: work.title, subtitle: st.nameEn,
+      accent: st.themeColor || '#D98E6C', footer: `${st.name} · 待替换`,
+    }).toDataURL('image/png'));
+  }
+  return placeholderCache.get(key);
+}
+
+// 空闲时预生成全部占位图，避免到站瞬间同步画布+PNG 编码造成卡顿
+function prewarmPlaceholders() {
+  const jobs = [];
+  CONFIG.stations.forEach((st) => {
+    const lists = st.tabs ? st.tabs.map((t) => t.works) : [st.works];
+    lists.flat().forEach((w) => { if (!w.image) jobs.push(() => workImageSrc(w, st)); });
+  });
+  const step = () => { const j = jobs.shift(); if (j) { j(); setTimeout(step, 0); } };
+  if (window.requestIdleCallback) requestIdleCallback(step, { timeout: 3000 });
+  else setTimeout(step, 500);
 }
 
 function renderWorks(st, works) {
@@ -532,17 +552,30 @@ function updateLabels() {
   CONFIG.stations.forEach((st, i) => {
     const el = labelEls[i];
     const anchor = labelAnchors[i];
-    if (!anchor) { el.style.opacity = '0'; return; }
-    projV.copy(anchor).project(camera);
-    if (projV.z > 1 || state !== 'overview') {
-      el.style.opacity = '0';
-      el.style.pointerEvents = 'none';
+    if (!anchor || state !== 'overview') {
+      if (el.dataset.hidden !== '1') {
+        el.dataset.hidden = '1';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      }
       return;
     }
-    el.style.opacity = '1';
-    el.style.pointerEvents = 'auto';
-    el.style.left = `${(projV.x * 0.5 + 0.5) * innerWidth}px`;
-    el.style.top = `${(-projV.y * 0.5 + 0.5) * innerHeight}px`;
+    projV.copy(anchor).project(camera);
+    if (projV.z > 1) {
+      if (el.dataset.hidden !== '1') {
+        el.dataset.hidden = '1';
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+      }
+      return;
+    }
+    if (el.dataset.hidden === '1') {
+      el.dataset.hidden = '';
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+    }
+    // transform 位移不触发重排，比每帧写 left/top 便宜
+    el.style.transform = `translate(${(projV.x * 0.5 + 0.5) * innerWidth}px, ${(-projV.y * 0.5 + 0.5) * innerHeight}px) translate(-50%, -100%)`;
   });
 }
 
@@ -638,9 +671,11 @@ function setupDebug() {
 // 渲染循环 / resize
 // ============================================================================
 const clock = new THREE.Clock();
+let frameNo = 0;
 
 function animate() {
   requestAnimationFrame(animate);
+  if ((frameNo++ & 1) === 0) renderer.shadowMap.needsUpdate = true;
   const dt = Math.min(clock.getDelta(), 0.05);
   const t = clock.elapsedTime;
 
@@ -698,6 +733,7 @@ window.addEventListener('resize', () => {
   ripples = [];
   scene.traverse((o) => { if (o.name === 'pond_ripple') ripples.push(o); });
   buildUI();
+  prewarmPlaceholders();
   setupDebug();
   applySeason('overview', 0.1);
   animate();
