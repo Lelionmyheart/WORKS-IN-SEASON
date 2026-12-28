@@ -9,6 +9,8 @@
   --line: rgba(91, 74, 56, 0.18);
   --accent: #D98E6C;
   --shadow: 0 8px 30px rgba(91, 74, 56, 0.12);
+  /* 到站展板宽度（移动端仍受 92vw 上限约束） */
+  --panel-w: clamp(460px, 39vw, 720px);
 }
 
 * { box-sizing: border-box; }
@@ -39,8 +41,9 @@ html, body {
   pointer-events: none;
   transition: opacity 0.4s ease, right 0.55s cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* 展板打开时导航让位，保持各站入口随时可点 */
-body.panel-open #topbar { right: min(400px, 92vw); }
+/* 展板打开时导航让位，保持各站入口随时可点；胶囊条居中到左侧剩余区 */
+body.panel-open #topbar { right: min(var(--panel-w), 92vw); }
+body.panel-open #station-nav { position: absolute; left: 50%; transform: translateX(-50%); }
 body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 #topbar > * { pointer-events: auto; }
 #topbar .brand {
@@ -122,7 +125,7 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 #panel {
   position: fixed;
   top: 0; right: 0; bottom: 0;
-  width: min(400px, 92vw);
+  width: min(var(--panel-w), 92vw);
   background: var(--paper);
   border-left: 1px solid var(--line);
   box-shadow: -12px 0 40px rgba(91, 74, 56, 0.10);
@@ -192,7 +195,9 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   color: #fff;
 }
 
-.panel-works { display: flex; flex-direction: column; gap: 14px; }
+/* 加宽侧栏后改 2 列网格，避免单卡过宽过高；竖版海报保持单列并限高 */
+.panel-works { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.panel-works.portrait { grid-template-columns: 1fr; }
 .work-card {
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -202,7 +207,7 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 }
 .work-card img { width: 100%; display: block; aspect-ratio: 4 / 3; object-fit: cover; }
 /* 04 冬 · 平面与海报：竖版 3:4 作品卡 */
-.panel-works.portrait .work-card img { aspect-ratio: 3 / 4; }
+.panel-works.portrait .work-card img { aspect-ratio: 3 / 4; max-height: 340px; }
 .work-card .wc-body { padding: 12px 14px 14px; border-top: 2px solid var(--theme, transparent); }
 .work-card .wc-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .work-card .wc-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.6; }

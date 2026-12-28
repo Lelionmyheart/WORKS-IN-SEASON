@@ -126,8 +126,27 @@ export const CONFIG = {
       works: [],
       models: [
         {
-          id: 'station_spring', modelUrl: '', placeholderType: 'fountain',
-          targetHeight: 1.7, scaleMultiplier: 1,
+          id: 'station_spring', modelUrl: './models/fountain_spring.glb', placeholderType: 'fountain',
+          // 真喷泉为纯石质无水模型：金属度/粗糙度修正 + 石材微暖提亮；水体由 fountainWater 程序化补全
+          stoneFix: true,
+          fountainWater: {
+            enabled: true,
+            color: '#6BD4EA',
+            shallowColor: '#A5ECF7',
+            foamColor: '#FFFFFF',
+            opacity: 0.82,
+            speed: 1.0,
+            spoutY: 0.99,
+            levels: [
+              { y: 0.22, r: 0.76, rimR: 0.82 },
+              { y: 0.50, r: 0.39, rimR: 0.43 },
+              { y: 0.72, r: 0.34, rimR: 0.38 },
+              { y: 0.94, r: 0.18, rimR: 0.26 },
+            ],
+            // 解析抛物线水滴：gravity/speed/spread 手感参数，countScale 控制总量倍率
+            droplets: { enabled: true, gravity: 4.2, speed: 0.9, size: 0.12, countScale: 1, spread: 1.0 },
+          },
+          targetHeight: 2.1, scaleMultiplier: 1,
           position: [9.4, 0, 9.4], rotationDeg: [0, 45, 0], yOffset: 0,
         },
       ],
@@ -147,7 +166,12 @@ export const CONFIG = {
       models: [
         {
           id: 'station_summer', modelUrl: '', placeholderType: 'big_tree',
-          targetHeight: 3.4, scaleMultiplier: 1,
+          // 仅替换大树主体（树干+树冠），草垫/木凳保留；失败降级回代码树
+          treeBodyUrl: './models/tree_summer.glb',
+          leafFix: false,        // 新树为实心低多边形块，不跑镂空/提亮逻辑
+          trunkCenter: false,
+          colorFix: true,        // 恢复深暖木棕树干 + 明亮树冠配色
+          targetHeight: 2.8, scaleMultiplier: 1,
           position: [9.4, 0, -9.4], rotationDeg: [0, 135, 0], yOffset: 0,
         },
       ],
@@ -167,9 +191,11 @@ export const CONFIG = {
       ],
       models: [
         {
-          id: 'station_autumn', modelUrl: '', placeholderType: 'farmland',
-          targetHeight: 1.5, scaleMultiplier: 1,
-          position: [-9.4, 0, -9.4], rotationDeg: [0, 225, 0], yOffset: 0,
+          id: 'station_autumn', modelUrl: './models/autumn_field.glb', placeholderType: 'farmland',
+          // 该 GLB palette 贴图带无意义 alpha + alphaMode BLEND，需强制材质修复（仅对本模型生效）
+          materialRepair: true,
+          targetHeight: 1.5, scaleMultiplier: 1.4,
+          position: [-9.4, 0, -9.4], rotationDeg: [0, 135.615, 0], yOffset: 0,
         },
       ],
     },
@@ -178,7 +204,7 @@ export const CONFIG = {
       name: '平面与海报', nameEn: 'Print & Posters',
       themeColor: '#94D1ED',
       trackT: 0.875,
-      camPos: [-3.8, 6.6, 16.4], camTarget: [-8.7, 3.0, 8.7],
+      camPos: [-3.8, 6.6, 16.4], camTarget: [-8.7, 3, 8.7],
       portrait: true,
       intro: '以温暖纸感与留白为基调的海报与平面视觉，雪夜小屋里点着灯慢慢画。',
       works: [
@@ -189,8 +215,13 @@ export const CONFIG = {
       models: [
         {
           id: 'station_winter', modelUrl: '', placeholderType: 'snow_house',
-          targetHeight: 2.5, scaleMultiplier: 1,
-          position: [-9.4, 0, 9.4], rotationDeg: [0, 315, 0], yOffset: 0,
+          // 仅替换房屋主体，雪地底座/暖光路灯/海报告示板/脚印保留；失败降级回代码雪屋
+          houseUrl: './models/house_winter.glb',
+          // 程序化积雪参数：threshold 积雪法线阈值 · softness 过渡柔和度 ·
+          // minHeightRatio 积雪最低高度比 · strength 积雪强度
+          winterSnow: { enabled: true, threshold: 0.45, softness: 0.18, minHeightRatio: 0.35, strength: 0.92 },
+          targetHeight: 2.5, scaleMultiplier: 1.5,
+          position: [-9.4, 0, 9.4], rotationDeg: [0, 45.01, 0], yOffset: 0,
         },
       ],
     },
@@ -198,22 +229,22 @@ export const CONFIG = {
 
   // ---- 植被（按四季象限聚簇，避开核心主体与铁路视线） --------------------------
   trees: [
-    // 春象限 · 樱花
-    { id: 'tree_sakura_1', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 2.3, scaleMultiplier: 1, position: [4.0, 0, 15.0], rotationDeg: [0, 20, 0], yOffset: 0, tint: '#F4BFCB' },
-    { id: 'tree_sakura_2', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 1.9, scaleMultiplier: 1, position: [15.0, 0, 4.1], rotationDeg: [0, 130, 0], yOffset: 0, tint: '#F7CDD6' },
-    { id: 'tree_sakura_3', modelUrl: '', placeholderType: 'tree_sakura', targetHeight: 1.7, scaleMultiplier: 1, position: [6.3, 0, 2.1], rotationDeg: [0, 260, 0], yOffset: 0, tint: '#F4BFCB' },
-    // 夏象限 · 棕榈
-    { id: 'tree_palm_1', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.5, scaleMultiplier: 1, position: [15.0, 0, -4.1], rotationDeg: [0, 0, 0], yOffset: 0 },
-    { id: 'tree_palm_2', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.3, scaleMultiplier: 1, position: [4.0, 0, -15.0], rotationDeg: [0, 80, 0], yOffset: 0 },
-    { id: 'tree_palm_3', modelUrl: '', placeholderType: 'tree_palm', targetHeight: 2.0, scaleMultiplier: 1, position: [4.81, 0, -4.81], rotationDeg: [0, 200, 0], yOffset: 0 },
+    // 春象限 · 樱花（均已换真模型；同一 GLB 仅加载 1 次后 clone 复用，失败降级占位树）
+    { id: 'tree_sakura_1', modelUrl: './models/spring_tree.glb', placeholderType: 'tree_sakura', targetHeight: 2.3, scaleMultiplier: 1, position: [3.5, 0, 13.0], rotationDeg: [0, 20, 0], yOffset: 0, tint: '#F4BFCB' },
+    { id: 'tree_sakura_2', modelUrl: './models/spring_tree.glb', placeholderType: 'tree_sakura', targetHeight: 1.9, scaleMultiplier: 1, position: [13.0, 0, 3.6], rotationDeg: [0, 130, 0], yOffset: 0, tint: '#F7CDD6' },
+    { id: 'tree_sakura_3', modelUrl: './models/spring_tree.glb', placeholderType: 'tree_sakura', targetHeight: 1.7, scaleMultiplier: 1, position: [6.3, 0, 2.1], rotationDeg: [0, 260, 0], yOffset: 0, tint: '#F4BFCB' },
+    // 夏象限 · 配角树（tree_summer_small.glb 仅加载 1 次后 clone 复用，失败降级占位棕榈）
+    { id: 'tree_palm_1', modelUrl: './models/tree_summer_small.glb', placeholderType: 'tree_palm', targetHeight: 1.9, scaleMultiplier: 1, position: [14.5, 0, -5.6], rotationDeg: [0, 25, 0], yOffset: 0, matteFix: true },
+    { id: 'tree_palm_2', modelUrl: './models/tree_summer_small.glb', placeholderType: 'tree_palm', targetHeight: 1.75, scaleMultiplier: 1, position: [4, 0, -15], rotationDeg: [0, 140, 0], yOffset: 0, matteFix: true },
+    { id: 'tree_palm_3', modelUrl: './models/tree_summer_small.glb', placeholderType: 'tree_palm', targetHeight: 1.55, scaleMultiplier: 1, position: [4.81, 0, -4.81], rotationDeg: [0, 260, 0], yOffset: 0, matteFix: true },
     // 秋象限 · 秋叶（tint 支持黄 / 橘 / 红微调）
     { id: 'tree_autumn_1', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.4, scaleMultiplier: 1, position: [-4.0, 0, -15.0], rotationDeg: [0, 40, 0], yOffset: 0, tint: '#E8B04B' },
     { id: 'tree_autumn_2', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.0, scaleMultiplier: 1, position: [-15.0, 0, -4.1], rotationDeg: [0, 170, 0], yOffset: 0, tint: '#D97F3E' },
     { id: 'tree_autumn_3', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 1.8, scaleMultiplier: 1, position: [-4.95, 0, -4.95], rotationDeg: [0, 300, 0], yOffset: 0, tint: '#C95F4A' },
-    // 冬象限 · 积雪松树
-    { id: 'tree_pine_1', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1, position: [-4.0, 0, 15.0], rotationDeg: [0, 10, 0], yOffset: 0 },
-    { id: 'tree_pine_2', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1, position: [-15.0, 0, 4.1], rotationDeg: [0, 95, 0], yOffset: 0 },
-    { id: 'tree_pine_3', modelUrl: '', placeholderType: 'tree_pine_snow', targetHeight: 1.9, scaleMultiplier: 1, position: [-5.09, 0, 5.09], rotationDeg: [0, 180, 0], yOffset: 0 },
+    // 冬象限 · 积雪松树（tree_winter.glb 仅加载 1 次后 clone 复用，失败降级占位松树；scaleMultiplier 1.5 整体放大）
+    { id: 'tree_pine_1', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1.5, position: [-8.309, 0, 12.641], rotationDeg: [0, 10, 0], yOffset: 0 },
+    { id: 'tree_pine_2', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1.5, position: [-15.0, 0, 4.1], rotationDeg: [0, 95, 0], yOffset: 0 },
+    { id: 'tree_pine_3', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 1.9, scaleMultiplier: 1.5, position: [-5.09, 0, 5.09], rotationDeg: [0, 180, 0], yOffset: 0 },
   ],
 
   // ---- 四季环境参数（背景/雾色由奶油白与站点 themeColor 动态混色） -------------

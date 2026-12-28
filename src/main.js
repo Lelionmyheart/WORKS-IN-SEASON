@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { gsap } from 'gsap';
 import { CONFIG } from './config.js';
-import { loadEntry, glowRegistry } from './loader.js';
+import { loadEntry, glowRegistry, modelSwapListeners, fountainWaterRegistry } from './loader.js';
 import { SeasonParticles } from './particles.js';
 import { makePlaceholderCanvas } from './textures.js';
 import { buildGroundDetails } from './ground.js';
@@ -65,7 +65,8 @@ sun.shadow.mapSize.set(2048, 2048);
 sun.shadow.camera.left = -22; sun.shadow.camera.right = 22;
 sun.shadow.camera.top = 22; sun.shadow.camera.bottom = -22;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 70;
-sun.shadow.bias = -0.0004;
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.03;      // 低多边形斜面防黑色三角形自阴影伪影
 scene.add(sun);
 
 // ============================================================================
@@ -164,6 +165,14 @@ const stationRoots = [];         // 供点击拾取
 const labelAnchors = [];         // 每站核心主体 Box3 实测的标签锚点（顶部中心）
 let surfaceY = 0.94;             // 岛屿草面世界高度（加载后实测，所有地表物体落在草坪上）
 
+// 标签锚点：按站点核心主体 Group 的真实 Box3 计算顶部中心，不用硬编码偏移
+// （真模型异步替换完成后会重算一次，见 init 中的 modelSwapListeners 注册）
+function refreshLabelAnchor(i) {
+  const sb = new THREE.Box3().setFromObject(stationRoots[i]);
+  const sc = sb.getCenter(new THREE.Vector3());
+  labelAnchors[i] = new THREE.Vector3(sc.x, sb.max.y + 0.5, sc.z);
+}
+
 async function addEntry(entry, parent) {
   const group = await loadEntry(entry);
   const onLawn = entry.id !== 'island' && !entry.id.startsWith('train_');
@@ -202,10 +211,8 @@ async function buildWorld() {
     scene.add(root);
     stationRoots.push(root);
     for (const m of st.models) await addEntry(m, root);
-    // 标签锚点：按站点核心主体 Group 的真实 Box3 计算顶部中心，不用硬编码偏移
-    const sb = new THREE.Box3().setFromObject(root);
-    const sc = sb.getCenter(new THREE.Vector3());
-    labelAnchors.push(new THREE.Vector3(sc.x, sb.max.y + 0.5, sc.z));
+    // 标签锚点：核心主体真实 Box3 顶部中心
+    refreshLabelAnchor(CONFIG.stations.indexOf(st));
   }
   for (const v of CONFIG.train.vehicles) await addEntry(v, scene);
   for (const t of CONFIG.trees) await addEntry(t, scene);
@@ -313,7 +320,7 @@ function applySeason(key, dur = 1.6) {
     gsap.to(m, { emissiveIntensity: (m.userData.baseEmissive ?? 1) * s.glow, duration: dur });
   });
   particles.setActive(s.particle);
-  particles.setMistActive(key === 'spring');
+  particles.setMistActive(false);   // 01 春站喷泉已由程序化蓝青水滴呈现，关闭旧版白色喷雾（SeasonParticles mist）
   summerActive = key === 'summer';
 }
 
@@ -689,6 +696,7 @@ function animate() {
   else camera.lookAt(orbit.target);   // 行进/到站期间镜头始终注视目标点
 
   particles.update(dt, t);
+  fountainWaterRegistry.forEach((u) => u.update(dt, t));   // 喷泉水体脉动
 
   // 夏季水面波光
   if (pondMesh && summerActive) {
@@ -727,6 +735,16 @@ window.addEventListener('resize', () => {
 // ============================================================================
 (async function init() {
   buildTrack();
+  // 真模型异步替换完成后：刷新对应站点悬浮标签的 Box3 锚点（大树变高/变矮）
+  modelSwapListeners.push((entryId) => {
+    CONFIG.stations.forEach((st, i) => {
+      if (st.models.some((m) => m.id === entryId)) refreshLabelAnchor(i);
+    });
+    // 夏日摇摆动画引用换成真树（命名沿用 bigtree_crown）
+    if (entryId === 'station_summer') {
+      crownMesh = scene.getObjectByName('bigtree_crown') || crownMesh;
+    }
+  });
   await buildWorld();
   pondMesh = scene.getObjectByName('pond') || null;
   crownMesh = scene.getObjectByName('bigtree_crown') || null;

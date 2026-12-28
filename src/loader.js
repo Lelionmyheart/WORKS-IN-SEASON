@@ -9,12 +9,304 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { loadImageTexture, makeSignBoard } from './textures.js';
 import { makeQuadrantTextures, makeSkirtTexture, makePondTexture } from './ground.js';
 
 export const glowRegistry = [];          // 暖光材质列表（冬季统一提亮）
+export const modelSwapListeners = [];    // 占位主体被真模型替换后的回调（main.js 刷新标签锚点等）
 const GLOW_RE = /glow|window|lamp/i;
 const gltfLoader = new GLTFLoader();
+
+// ============================================================================
+// 通用材质克隆修正（不污染共享缓存材质，不动子网格变换）
+//   · matteFix：哑光粘土化（配角绿树等）metalness 0 / roughness 0.85 / flatShading
+//   · stoneFix：石材修正 metalness 0.05 / roughness 0.86 / 颜色乘柔和暖白
+// ============================================================================
+function cloneAndFixMaterials(root, { metalness = 0, roughness = 0.85, flatShading = false, warmTint = null } = {}) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = (Array.isArray(o.material) ? o.material : [o.material]).map((m) => {
+      const c = m.clone();
+      c.metalness = metalness;
+      c.roughness = roughness;
+      if (flatShading) c.flatShading = true;
+      c.transparent = false;
+      c.depthWrite = true;
+      c.opacity = 1;
+      if (c.map) c.map.colorSpace = THREE.SRGBColorSpace;
+      if (warmTint && c.color) c.color.multiply(new THREE.Color(warmTint));
+      c.needsUpdate = true;
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? mats : mats[0];
+  });
+}
+
+// ============================================================================
+// 喷泉程序化动态水体（fountain_spring.glb 为纯石质模型，按归一化高度 H 与
+// 最大半径 maxR 比例化构建；挂在 inner 组上，随调试面板重归一化同步缩放）
+//   · 各层：水面圆盘 + 泡沫圈 + 扩散涟漪环（pond_ripple 名复用 main.js 动画）
+//   · 顶部：圆锥喷口 + 水柱，由 fountainWaterRegistry 驱动脉动
+//   · 水滴：参数化弹道（初速/重力/落点按层预计算），三层托碗分接，
+//     单个 THREE.Points（一次 draw call、每帧几百次浮点运算，开销可忽略）
+// ============================================================================
+let dropTexture = null;
+function makeDropTexture() {
+  if (dropTexture) return dropTexture;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 32;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  // 小而亮的芯 + 快速衰减光晕：叠加蓝青顶点色后呈晶莹水珠感
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.25, 'rgba(255,255,255,0.9)');
+  g.addColorStop(0.6, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  dropTexture = new THREE.CanvasTexture(cv);
+  return dropTexture;
+}
+export const fountainWaterRegistry = [];
+function attachFountainWater(outer, entry) {
+  const fw = entry.fountainWater;
+  const host = outer.userData.inner || outer;
+  const box = new THREE.Box3().setFromObject(outer);
+  const size = box.getSize(new THREE.Vector3());
+  const H = size.y;
+  const maxR = Math.max(size.x, size.z) / 2;
+  const g = new THREE.Group();
+  g.name = 'fountainWaterGroup';
+  const waterMat = (color, op) => new THREE.MeshStandardMaterial({
+    color, transparent: true, opacity: op, roughness: 0.12, metalness: 0.05,
+    emissive: new THREE.Color(color), emissiveIntensity: 0.12, depthWrite: false,
+  });
+  const foamMat = (op = 0.5) => new THREE.MeshBasicMaterial({ color: fw.foamColor, transparent: true, opacity: op });
+  const discs = [];
+  (fw.levels || []).forEach((lv, i) => {
+    const y = lv.y * H;
+    const top = i === fw.levels.length - 1;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(lv.r * maxR, 32), waterMat(top ? fw.shallowColor : fw.color, fw.opacity));
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = y;
+    disc.castShadow = false;
+    disc.name = 'fountain_water';
+    g.add(disc);
+    discs.push(disc);
+  });
+  // 底池两圈扩散涟漪（pond_ripple：main.js 每帧缩放呼吸）
+  for (let i = 0; i < 2; i++) {
+    const lv = fw.levels[0];
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(lv.r * maxR * 0.55, Math.max(0.008, maxR * 0.01), 6, 40),
+      foamMat(0.3),
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = lv.y * H + 0.006;
+    ring.name = 'pond_ripple';
+    ring.castShadow = false;
+    g.add(ring);
+  }
+  // 顶部上涌水柱（实心蓝锥已移除，改由水滴中柱呈现）
+  const spoutY = fw.spoutY * H;
+  const jet = new THREE.Mesh(new THREE.CylinderGeometry(maxR * 0.016, maxR * 0.026, maxR * 0.14, 8), waterMat(fw.color, fw.opacity * 0.7));
+  jet.position.y = spoutY - maxR * 0.04;
+  jet.castShadow = false;
+  g.add(jet);
+  // 水滴喷溅：解析抛物线全周期（上升→越顶→下落），4 组弹道构建期预计算，
+  // 单个共享 Points（NormalBlending / depthWrite:false），逐点透明度/颜色/大小
+  let dropletUpdate = null;
+  const fd = fw.droplets;
+  if (fd && fd.enabled) {
+    const cs = fd.countScale ?? 1;
+    const G = fd.gravity || 4.2;
+    const yOf = (lv) => lv.y * H;
+    const rOf = (lv) => lv.r * maxR;
+    const rimOf = (lv) => lv.rimR * maxR;
+    const L = fw.levels;
+    const spread = fd.spread ?? 1;                        // 伞弧宽窄微调系数
+    const clampR = (lv, r) => Math.min(r * spread, rOf(lv) * 0.95);   // 严格不洒出池沿
+    const mkDrop = (y0, yApex, y1, r0, r1) => {
+      const tUp = Math.sqrt((2 * (yApex - y0)) / G);
+      const tDown = Math.sqrt((2 * Math.max(yApex - y1, 0.005)) / G);
+      const T = tUp + tDown;
+      return { y0, T, vy: G * tUp, vr: (r1 - r0) / T, r0, age0: Math.random() * T, ang: Math.random() * Math.PI * 2 };
+    };
+    const defs = [];
+    const addGroup = (cnt, mk) => { for (let i = 0; i < Math.round(cnt * cs); i++) defs.push(mk()); };
+    // ① 顶口中柱（压低收短，不挡两侧弧线）→ 落 L3 内 0.25~0.55r
+    addGroup(50, () => mkDrop(spoutY, spoutY + (0.08 + Math.random() * 0.06) * H, yOf(L[3]) + 0.012, 0, clampR(L[3], rOf(L[3]) * (0.25 + Math.random() * 0.3))));
+    // ② 顶口 360° 宽伞弧（yApex 0.10~0.16H，留足横抛空间），拆内外两档：
+    //    内档落 L3 外圈 0.72~0.94r；主外档越过 L3 碗沿，宽弧甩入 L2 中外圈 0.65~0.92r
+    addGroup(38, () => mkDrop(spoutY, spoutY + (0.10 + Math.random() * 0.06) * H, yOf(L[3]) + 0.012, 0, clampR(L[3], rOf(L[3]) * (0.72 + Math.random() * 0.22))));
+    addGroup(72, () => mkDrop(spoutY, spoutY + (0.10 + Math.random() * 0.06) * H, yOf(L[2]) + 0.012, 0, clampR(L[2], rOf(L[2]) * (0.65 + Math.random() * 0.27))));
+    // ③ 级联 L3→2 / L2→1 / L1→0：起点贴上唇 rimR×0.98，拱高 +0.05~0.09H，落点外移 0.72~0.94r
+    for (let u = 3; u >= 1; u--) {
+      const l = u - 1;
+      addGroup(70, () => mkDrop(
+        yOf(L[u]) + 0.004,
+        yOf(L[u]) + (0.05 + Math.random() * 0.04) * H,
+        yOf(L[l]) + 0.012,
+        rimOf(L[u]) * 0.98,
+        clampR(L[l], rOf(L[l]) * (0.72 + Math.random() * 0.22)),
+      ));
+    }
+    const n = defs.length;
+    const pos = new Float32Array(n * 3);
+    const col = new Float32Array(n * 3);
+    const alp = new Float32Array(n);
+    const siz = new Float32Array(n);
+    const twPh = new Float32Array(n);      // 晶莹闪烁：每滴独立相位/频率
+    const twFq = new Float32Array(n);
+    // 蓝青水色为主，混入约 1/5 纯白提升白昼晶莹感（顶点色 × 柔和圆点贴图，不发死白）
+    const PAL = [new THREE.Color('#46C0E4'), new THREE.Color('#6CD9F4'), new THREE.Color('#99E8FA'), new THREE.Color('#FFFFFF')];
+    const WGT = [0.3, 0.3, 0.2, 0.2];
+    for (let i = 0; i < n; i++) {
+      let pick = Math.random(), ci = 0;
+      while (ci < 3 && pick > WGT[ci]) { pick -= WGT[ci]; ci++; }
+      col[i * 3] = PAL[ci].r; col[i * 3 + 1] = PAL[ci].g; col[i * 3 + 2] = PAL[ci].b;
+      siz[i] = 0.7 + Math.random() * 0.6;
+      twPh[i] = Math.random() * Math.PI * 2;
+      twFq[i] = 5 + Math.random() * 6;
+      alp[i] = 1;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alp, 1));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(siz, 1));
+    const dmat = new THREE.PointsMaterial({
+      map: makeDropTexture(), size: fd.size || 0.09, vertexColors: true,
+      transparent: true, depthWrite: false, sizeAttenuation: true,
+    });
+    // 注入逐点透明度与大小属性（含 customProgramCacheKey 隔离编译缓存）
+    dmat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aAlpha;\nattribute float aSize;\nvarying float vAlpha;')
+        .replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vAlpha;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a *= vAlpha;');
+    };
+    dmat.customProgramCacheKey = () => 'fountain-droplets';
+    const pts = new THREE.Points(geo, dmat);
+    pts.name = 'fountain_droplets';
+    pts.frustumCulled = false;
+    g.add(pts);
+    let simT = 0;
+    dropletUpdate = (dt, sp) => {
+      simT += dt * sp;
+      for (let i = 0; i < n; i++) {
+        const d = defs[i];
+        const age = (d.age0 + simT) % d.T;
+        const p = age / d.T;
+        const r = d.r0 + d.vr * age;
+        pos[i * 3] = Math.cos(d.ang) * r;
+        pos[i * 3 + 1] = d.y0 + d.vy * age - 0.5 * G * age * age;
+        pos[i * 3 + 2] = Math.sin(d.ang) * r;
+        alp[i] = (p < 0.08 ? p / 0.08 : p > 0.86 ? Math.max(0, (1 - p) / 0.14) : 1)
+          * (0.74 + 0.26 * Math.sin(simT * twFq[i] + twPh[i]));   // 晶莹微闪
+      }
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.aAlpha.needsUpdate = true;
+    };
+  }
+  host.add(g);
+  fountainWaterRegistry.push({
+    update(dt, t) {
+      const sp = fw.speed || 1;
+      jet.scale.y = 1 + Math.sin(t * 6 * sp) * 0.1;
+      discs.forEach((d, i) => { d.material.opacity = fw.opacity + Math.sin(t * 2.2 * sp + i * 1.3) * 0.045; });
+      if (dropletUpdate) dropletUpdate(dt, sp);
+    },
+  });
+}
+
+// ============================================================================
+// 低多边形模型渲染修复（仅对 entry.materialRepair 标记的模型生效，如 03 秋站树套装）
+//   · 全网格克隆材质，绝不动子 Mesh 的 position/scale/rotation
+//   · palette 贴图带无意义 alpha 通道 + glTF alphaMode BLEND 时 three.js 会关
+//     depthWrite，单网格自混合 → 石头黑面 / 红叶重叠发暗：强制不透明 +
+//     depthWrite，叶片类保留 alphaTest 裁边
+//   · 强制 DoubleSide（防负缩放/反法线剔除掏空）、哑光 flatShading、
+//     过黑色略提亮、无有效法线时 computeVertexNormals、树冠免 receiveShadow
+// ============================================================================
+function repairAutumnField(root) {
+  let meshCount = 0;
+  let negScaleNodes = 0;
+  root.traverse((o) => {
+    if ([o.scale.x, o.scale.y, o.scale.z].some((v) => v < 0)) negScaleNodes++;
+    if (!o.isMesh) return;
+    meshCount++;
+    const hadNormals = !!o.geometry.attributes.normal;
+    if (!hadNormals) o.geometry.computeVertexNormals();
+    const converted = (Array.isArray(o.material) ? o.material : [o.material]).map((m) => {
+      const c = m.clone();
+      const orig = `transparent=${c.transparent} metalness=${c.metalness} side=${c.side}`;
+      const hasAlpha = !!(c.transparent || c.alphaTest > 0) && !!(c.map || c.alphaMap);
+      if (hasAlpha) {
+        // 叶片类：alphaTest 裁边替代 BLEND，保留镂空又不自混合
+        c.transparent = false;
+        c.alphaTest = 0.4;
+        c.depthWrite = true;
+        c.opacity = 1;
+      } else {
+        // 无透明通道：彻底关闭透明
+        c.transparent = false;
+        c.depthWrite = true;
+        c.opacity = 1;
+      }
+      c.side = THREE.DoubleSide;
+      c.metalness = 0.05;
+      c.roughness = 0.85;
+      c.flatShading = true;
+      if (c.color) {
+        const mx = Math.max(c.color.r, c.color.g, c.color.b);
+        if (mx < 0.1) c.color.lerp(new THREE.Color('#6B5D4F'), 0.6);   // 死黑略提亮
+      }
+      c.needsUpdate = true;
+      console.info(`[loader] 秋站材质修复 mesh="${o.name}" ${orig} → opaque matte DoubleSide`);
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? converted : converted[0];
+    o.castShadow = true;
+    // 树冠/碎叶不接收阴影（防自阴影黑斑）；土坡/地面保留
+    o.receiveShadow = !/leaf|foliage|crown|galho|branch/i.test(o.name || '');
+  });
+  console.info(`[loader] 秋站模型修复完成: mesh 数量=${meshCount}, 负缩放节点=${negScaleNodes}`);
+}
+
+// ---- GLB 共享缓存：同一 url 仅解析一次，后续 .clone() 复用 --------------------
+const glbCache = new Map();
+function loadGlbOnce(url) {
+  if (!glbCache.has(url)) {
+    glbCache.set(url, gltfLoader.loadAsync(url)
+      .then((gltf) => { fixClayMaterials(gltf.scene); return gltf.scene; })
+      .catch((err) => { glbCache.delete(url); throw err; }));
+  }
+  return glbCache.get(url);
+}
+
+// ---- 材质兼容：白模（无贴图且颜色近白）统一转哑光粘土，便于后续分色 -------------
+function fixClayMaterials(root) {
+  const names = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+      if (!m || m.userData.clayChecked) return;
+      m.userData.clayChecked = true;
+      const isWhite = !m.map && (!m.color || (m.color.r > 0.92 && m.color.g > 0.92 && m.color.b > 0.92));
+      if (isWhite) {
+        m.roughness = 0.78;
+        m.metalness = 0.05;
+        names.push(o.name || '(未命名 mesh)');
+      }
+    });
+  });
+  if (names.length) {
+    console.info(`[loader] 白模转哑光粘土(roughness 0.78 / metalness 0.05): ${names.join(', ')}`);
+  }
+}
 
 // ---- 材质小助手 --------------------------------------------------------------
 function std(color, opts = {}) {
@@ -251,17 +543,17 @@ const PLACEHOLDERS = {
     });
   },
 
-  // ---- 02 夏 · 茂盛大树（#9AD375 明暗绿阶 + 小木凳） ---------------------------
-  big_tree(g) {
+  // ---- 02 夏 · 茂盛大树（#9AD375 明暗绿阶，直接立在草坪上） ----------------------
+  big_tree(g, entry) {
     // 小草坪丘
-    const mound = mesh(new THREE.CylinderGeometry(1.6, 1.75, 0.16, 36), std('#A9D68A'), { y: 0.08, name: 'mound' });
-    g.add(mound);
+    g.add(mesh(new THREE.CylinderGeometry(1.6, 1.75, 0.16, 36), std('#A9D68A'), { y: 0.08, name: 'mound' }));
     // 连续微弯树干（一整根渐细圆柱，无任何接缝）
-    g.add(mesh(
+    const trunk = mesh(
       new THREE.CylinderGeometry(0.1, 0.2, Math.hypot(0.2, 1.8), 12),
       std('#8A6742'),
       { x: 0.1, y: 1.0, rz: Math.atan2(0.2, 1.8), name: 'trunk' },
-    ));
+    );
+    g.add(trunk);
     // 多层次饱满树冠（明暗绿阶）
     const crown = new THREE.Group();
     crown.name = 'bigtree_crown';
@@ -282,18 +574,19 @@ const PLACEHOLDERS = {
       crown.add(b);
     });
     g.add(crown);
-    // 小木凳（凳板 + 对齐两端下方、贴齐草丘顶的支撑腿）
+    // 小木凳：树荫里、草垫平顶上的位置（贴 mound 顶 y=0.16），朝向与参考截图一致
     const bench = new THREE.Group();
-    bench.position.set(-1.0, 0, 0.75);
-    bench.rotation.y = 0.5;
+    bench.position.set(0.3, 0, 1.0);
+    bench.rotation.y = -0.4;
     bench.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { y: 0.32, name: 'bench' }));
     [-0.28, 0.28].forEach((lx) => {
       bench.add(mesh(RB(0.05, 0.14, 0.24, 0.01), std(PALETTE.woodDark), { x: lx, y: 0.23 }));
     });
     g.add(bench);
-    // 圆石点缀
-    g.add(mesh(new THREE.SphereGeometry(0.14, 12, 10), std(PALETTE.stone), { x: 1.15, y: 0.2, z: -0.6, name: 'stone' }));
-    g.add(mesh(new THREE.SphereGeometry(0.1, 12, 10), std(PALETTE.stone), { x: 1.35, y: 0.18, z: -0.35, name: 'stone' }));
+    // 真模型异步替换树干 + 树冠（草垫 / 木凳保留；加载失败保留代码树）
+    g.updateMatrixWorld(true);
+    const bodyBox = new THREE.Box3().setFromObject(crown).expandByObject(trunk);
+    swapTreeBody(g, entry.treeBodyUrl, [trunk, crown], bodyBox.getSize(new THREE.Vector3()).y, entry);
   },
 
   // ---- 03 秋 · 丰收的农田（梯田麦浪 + 栅栏南瓜干草卷） ---------------------------
@@ -338,10 +631,8 @@ const PLACEHOLDERS = {
   },
 
   // ---- 04 冬 · 落雪的屋子（#94D1ED 冰蓝阴影 + 暖窗路灯 + 海报告示板） --------------
-  snow_house(g) {
-    // 雪地
-    g.add(mesh(RB(2.6, 0.18, 2.1, 0.07), std('#F2F6F9'), { y: 0.09, name: 'snow_pad' }));
-    // 小屋主体（暖木色）
+  snow_house(g, entry) {
+    // 小屋主体（暖木色，直接立在雪地上，无底座）
     g.add(mesh(RB(1.2, 0.85, 1.0, 0.05), std('#C9A87C'), { y: 0.6, z: -0.15, name: 'cabin' }));
     // 尖顶屋顶（两片，「^」字人字坡，屋脊朝内、檐口朝下盖住墙体）
     g.add(mesh(RB(1.42, 0.09, 0.66, 0.02), std(PALETTE.roof), { y: 1.16, z: -0.4, rx: -0.52, name: 'roof' }));
@@ -371,25 +662,19 @@ const PLACEHOLDERS = {
     g.add(mesh(RB(0.04, 0.26, 0.26, 0.01), glowMat('#FFD98A', 1.5, 'window_cabin'), { x: 0.62, y: 0.65, z: -0.15, name: 'window_cabin' }));
     // 木门
     g.add(mesh(RB(0.3, 0.55, 0.05, 0.02), std(PALETTE.woodDark), { x: 0.25, y: 0.46, z: 0.37, name: 'door' }));
-    // 复古小路灯（lamp 关键词，立在雪屋旁地面上，贴地 y = 0）
-    const lamp = new THREE.Group();
-    lamp.add(mesh(new THREE.CylinderGeometry(0.03, 0.045, 1.35, 10), std('#4A4038'), { y: 0.68 }));
-    lamp.add(mesh(new THREE.SphereGeometry(0.1, 14, 12), glowMat('#FFD98A', 1.6, 'lamp_street'), { y: 1.42, name: 'lamp_street' }));
-    lamp.add(mesh(new THREE.ConeGeometry(0.14, 0.12, 10), std('#4A4038'), { y: 1.55 }));
-    lamp.position.set(-1.35, 0, 0.8);
-    g.add(lamp);
-    // 海报告示板（竖版 3:4，UV 归一化贴片 + 微弱自发光，冬季暗光下也不发黑）
-    const posterTex = loadImageTexture('', {
-      width: 480, height: 640, badge: '04', title: '平面与海报',
-      subtitle: 'Print & Posters', accent: '#94D1ED', footer: 'POSTER · 待替换',
+    // 真模型异步替换房屋主体（脚印全部保留；
+    // 高度实测排除烟团，避免真屋被拉高；失败降级回代码雪屋）
+    const HOUSE_BODY_RE = /^(cabin|roof|snow_roof|snow_ridge|chimney|smoke|window|door)/;
+    const bodyParts = g.children.filter((c) => HOUSE_BODY_RE.test(c.name || ''));
+    g.updateMatrixWorld(true);
+    const bodyBox = new THREE.Box3();
+    bodyParts.filter((p) => p.name !== 'smoke').forEach((p) => bodyBox.expandByObject(p));
+    swapTreeBody(g, entry.houseUrl, bodyParts, bodyBox.getSize(new THREE.Vector3()).y, entry, {
+      name: '',
+      onApplied: (tree) => {
+        if (entry.winterSnow && entry.winterSnow.enabled) applySnowShader(tree, entry.winterSnow);
+      },
     });
-    const board = makeSignBoard({ width: 0.72, height: 0.96, texture: posterTex, frameColor: PALETTE.woodDark, emissive: 0.45 });
-    board.position.set(1.05, 0.85, 0.55);
-    // 进站镜头已切向偏移（config 冬站 camPos [-3.8, 6.6, 16.4]），立牌同步转约 88°：
-    // 站点组朝向 -45° + 本地 87.7° ≈ 世界 42.7°，正面正对新镜头，内容可读
-    board.rotation.y = 1.53;
-    g.add(board);
-    g.add(mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 8), std(PALETTE.woodDark), { x: 1.05, y: 0.32, z: 0.52 }));
   },
 
   // ---- 植被 ------------------------------------------------------------------
@@ -467,6 +752,300 @@ function registerShadowsAndGlow(root) {
 }
 
 // ============================================================================
+// 程序化积雪 Shader（onBeforeCompile）
+//   · 顶点：beginnormal_vertex / begin_vertex 后传世界空间法线 vSnowWorldNormal、
+//     世界坐标 vSnowWorldPos 与高度比 vSnowHeightRatio（按 Box3 归一化到 [0,1]，
+//     世界空间计算，不随相机旋转滑动）
+//   · 片元：map_fragment 后算积雪遮罩 = 朝上程度 × 轻微 sin/cos 边缘扰动 ×
+//     高度遮罩 smoothstep(minH, minH + 0.1, ratio)（雪落屋顶/上层，不糊墙根）；
+//     积雪色 #F7FAFD、过渡边缘混 #94D1ED 冰蓝；roughnessmap_fragment 把覆雪区
+//     粗糙度调到 0.88 保持哑光
+//   · 每个 mesh 克隆材质，避免污染共享缓存材质；非 MeshStandardMaterial 转标准
+//     材质并保留原 map / color
+// ============================================================================
+const SNOW_WHITE = new THREE.Color('#F7FAFD');
+const SNOW_ICE = new THREE.Color('#94D1ED');
+function applySnowShader(root, opts) {
+  const { threshold, softness, minHeightRatio, strength } = opts;
+  root.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(root);
+  const minY = box.min.y;
+  const invH = 1 / Math.max(box.max.y - box.min.y, 1e-5);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    // 窗 / 灯 / 玻璃：不盖雪；保留或开启微弱暖黄自发光（进入 glowRegistry 冬季提亮）
+    if (/window|lamp|glass/i.test(o.name || '')) {
+      const glowMats = (Array.isArray(o.material) ? o.material : [o.material]).map((m) => {
+        const c = m.clone();
+        if (c.emissive) {
+          if ((c.emissiveIntensity ?? 0) < 0.3) {
+            c.emissive = new THREE.Color('#FFD98A');
+            c.emissiveIntensity = 0.3;
+          }
+          if (c.userData.baseEmissive === undefined) c.userData.baseEmissive = c.emissiveIntensity;
+          if (!glowRegistry.includes(c)) glowRegistry.push(c);
+        }
+        return c;
+      });
+      o.material = Array.isArray(o.material) ? glowMats : glowMats[0];
+      console.info(`[loader] 积雪豁免网格（保留暖光）: ${o.name}`);
+      return;
+    }
+    const convert = (m) => {
+      const c = m.isMeshStandardMaterial ? m.clone() : new THREE.MeshStandardMaterial({
+        map: m.map || null,
+        color: m.color ? m.color.clone() : new THREE.Color('#FFFFFF'),
+        roughness: 0.85, metalness: 0.05,
+      });
+      c.userData.clayChecked = true;      // 已挂积雪 shader 的材质不再参与白模转换
+      return c;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uSnowThreshold = { value: threshold };
+        shader.uniforms.uSnowSoftness = { value: softness };
+        shader.uniforms.uSnowMinH = { value: minHeightRatio };
+        shader.uniforms.uSnowStrength = { value: strength };
+        shader.uniforms.uSnowMinY = { value: minY };
+        shader.uniforms.uSnowInvH = { value: invH };
+        shader.uniforms.uSnowWhite = { value: SNOW_WHITE };
+        shader.uniforms.uSnowIce = { value: SNOW_ICE };
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vSnowWorldNormal;
+            varying vec3 vSnowWorldPos;
+            varying float vSnowHeightRatio;
+            uniform float uSnowMinY;
+            uniform float uSnowInvH;`)
+          .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+            vSnowWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`)
+          .replace('#include <begin_vertex>', `#include <begin_vertex>
+            vec4 snowWorldPos = modelMatrix * vec4(transformed, 1.0);
+            vSnowWorldPos = snowWorldPos.xyz;
+            vSnowHeightRatio = clamp((snowWorldPos.y - uSnowMinY) * uSnowInvH, 0.0, 1.0);`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>
+            varying vec3 vSnowWorldNormal;
+            varying vec3 vSnowWorldPos;
+            varying float vSnowHeightRatio;
+            uniform float uSnowThreshold;
+            uniform float uSnowSoftness;
+            uniform float uSnowMinH;
+            uniform float uSnowStrength;
+            uniform vec3 uSnowWhite;
+            uniform vec3 uSnowIce;`)
+          .replace('#include <map_fragment>', `#include <map_fragment>
+            float snowEdge = sin(vSnowWorldPos.x * 7.3) * cos(vSnowWorldPos.z * 8.1) * 0.045;
+            float snowMask = smoothstep(uSnowThreshold - snowEdge, uSnowThreshold + uSnowSoftness - snowEdge, vSnowWorldNormal.y)
+              * smoothstep(uSnowMinH, uSnowMinH + 0.1, vSnowHeightRatio);
+            snowMask = clamp(snowMask * uSnowStrength, 0.0, 1.0);
+            vec3 snowTint = mix(uSnowIce, uSnowWhite, clamp(snowMask * 1.8, 0.0, 1.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, snowTint, snowMask);`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, 0.88, snowMask);`);
+      };
+      // 自定义 cacheKey：区分积雪 shader 与普通材质，并隔离不同参数的编译缓存
+      m.customProgramCacheKey = () =>
+        `snow|${threshold}|${softness}|${minHeightRatio}|${strength}|${minY.toFixed(3)}|${invH.toFixed(5)}`;
+      m.needsUpdate = true;
+    });
+  });
+}
+
+// ============================================================================
+// 夏站大树（tree_summer.glb）材质修复（仅 entry.leafFix 标记的模型生效）
+//   · 树叶网格（名称/材质名含 galho|leaf|leaves|foliage）：
+//     情况 A（贴图四角 alpha≈0，自带透明通道）→ alphaTest 镂空；
+//     情况 B（无 alpha、四角不透明纯黑）→ Canvas 抠黑底生成新贴图再 alphaTest。
+//     统一 transparent=false / depthWrite=true / alphaTest=0.45 / DoubleSide，
+//     渲染与投影都按叶片轮廓镂空（alphaTest 会被阴影深度材质继承）
+//   · 树干 + 树叶统一哑光：roughness 0.92 / metalness 0 / 清空 roughnessMap
+//     与 metalnessMap / MeshPhysicalMaterial 归零 clearcoat；树干略提亮暖棕
+// ============================================================================
+function classifyLeafTexture(map) {
+  const img = map && map.image;
+  if (!img || !img.width) return 'A';                 // 无法采样按情况 A 处理
+  const cv = document.createElement('canvas');
+  const w = cv.width = Math.min(img.width, 64);
+  const h = cv.height = Math.min(img.height, 64);
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+  const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
+  if (corners.every(([, , , a]) => a < 16)) return 'A';
+  if (corners.every(([r, g, b]) => Math.max(r, g, b) < 25)) return 'B';
+  return 'A';
+}
+
+function makeCutoutTexture(map) {
+  const img = map.image;
+  const cv = document.createElement('canvas');
+  cv.width = img.width;
+  cv.height = img.height;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const im = ctx.getImageData(0, 0, cv.width, cv.height);
+  const d = im.data;
+  for (let i = 0; i < d.length; i += 4) {
+    // 仅「极暗且非偏绿」的背景像素抠透明，避免误删暗部深绿小叶和叶缘
+    if (Math.max(d[i], d[i + 1], d[i + 2]) < 12 && d[i + 1] <= d[i] + 6) d[i + 3] = 0;
+  }
+  ctx.putImageData(im, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = map.colorSpace;     // 保持 SRGBColorSpace
+  tex.flipY = map.flipY;
+  tex.wrapS = map.wrapS;
+  tex.wrapT = map.wrapT;
+  return tex;
+}
+
+function fixSummerTreeMaterials(root) {
+  const LEAF_RE = /galho|leaf|leaves|foliage/i;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const isLeaf = LEAF_RE.test(o.name || '') || mats.some((m) => LEAF_RE.test(m.name || ''));
+    const out = mats.map((m) => {
+      const c = m.isMeshStandardMaterial
+        ? m.clone()
+        : new THREE.MeshStandardMaterial({
+            map: m.map || null,
+            color: m.color ? m.color.clone() : new THREE.Color('#FFFFFF'),
+            roughness: 0.92, metalness: 0,
+          });
+      if (c.isMeshPhysicalMaterial) c.clearcoat = 0;
+      c.roughnessMap = null;             // 清掉叶面白光斑/树干油亮的粗糙度贴图
+      c.metalnessMap = null;
+      c.roughness = 0.92;
+      c.metalness = 0;
+      c.side = THREE.DoubleSide;
+      if (isLeaf) {
+        const kind = classifyLeafTexture(c.map);
+        if (kind === 'B' && c.map) c.map = makeCutoutTexture(c.map);
+        c.transparent = false;
+        c.depthWrite = true;
+        c.alphaTest = 0.22;
+        console.info(`[loader] 夏树树叶镂空(情况${kind}${kind === 'B' ? '·已Canvas抠黑底' : '·贴图自带alpha'}): mesh="${o.name}"`);
+      } else {
+        if (c.color) c.color.setRGB(1.1, 1.02, 0.92);   // 柔和暖棕略提亮
+        console.info(`[loader] 夏树树干哑光(roughness 0.92 / metalness 0): mesh="${o.name}"`);
+      }
+      c.needsUpdate = true;
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? out : out[0];
+  });
+}
+
+// ============================================================================
+// 夏站新树配色恢复（仅 entry.colorFix 标记时触发）：打印各网格原材质信息，
+// 强制不透明 + 哑光 flatShading；树干恢复深暖木棕，树冠保留各团色差并向
+// #9AD375 提亮靠拢，极弱同色自发光防背光面死黑
+// ============================================================================
+function fixSummerTreeColors(root) {
+  const LEAF_RE = /leaf|foliage|icosphere/i;
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    const isLeaf = LEAF_RE.test(o.name || '') || mats.some((m) => LEAF_RE.test(m.name || ''));
+    const out = mats.map((m) => {
+      const c = m.clone();
+      console.info(`[loader] 夏树材质 mesh="${o.name}" mat="${m.name}" color=#${c.color.getHexString()} map=${!!c.map} vertexColors=${!!c.vertexColors} metalness=${c.metalness} roughness=${c.roughness}`);
+      c.transparent = false;
+      c.alphaTest = 0;
+      c.depthWrite = true;
+      c.side = THREE.DoubleSide;
+      c.metalness = 0;
+      c.roughness = 0.85;
+      c.flatShading = true;
+      if (c.map) c.map.colorSpace = THREE.SRGBColorSpace;   // 保留原 map 并确保色彩空间
+      if (isLeaf) {
+        c.color.lerp(new THREE.Color('#9AD375'), 0.35);     // 提亮靠拢橄榄绿/翠绿，保留团色差
+        if (Math.max(c.color.r, c.color.g, c.color.b) < 0.45) c.color.multiplyScalar(1.25);
+        c.emissive = c.color.clone();
+        c.emissiveIntensity = 0.1;                          // 极弱自发光防背光死黑
+      } else {
+        c.color.set('#634832');                             // 深暖木棕
+      }
+      c.needsUpdate = true;
+      return c;
+    });
+    o.material = Array.isArray(o.material) ? out : out[0];
+  });
+}
+
+// ============================================================================
+// 占位主体异步替换为 GLB 真模型（大树树干树冠 / 冬站房屋主体共用）
+//   · 原地修改占位 inner Group（外层 entry Group 不变 → 调试面板拖拽/拾取绑定不失效）
+//   · X/Z 归心、底部贴地（Box3.min.y = 0）、按原主体高等比缩放、开启阴影
+//   · opts.name：替换后对象命名（默认 bigtree_crown 复用夏日摇摆动画；传 '' 不命名）
+//   · opts.onApplied(tree)：替换后的附加处理（如积雪 Shader）
+//   · 加载失败静默保留代码占位
+// ============================================================================
+function swapTreeBody(hostGroup, url, removeTargets, bodyHeight, entry, opts = {}) {
+  if (!url) return;
+  loadGlbOnce(url).then((src) => {
+    const tree = src.clone();
+    if (opts.name !== undefined ? opts.name : 'bigtree_crown') {
+      tree.name = opts.name !== undefined ? opts.name : 'bigtree_crown';
+    }
+    const box = new THREE.Box3().setFromObject(tree);
+    const size = box.getSize(new THREE.Vector3());
+    if (size.y > 0) tree.scale.setScalar(bodyHeight / size.y);
+    if (entry.trunkCenter) {
+      // 按树干底部区域（模型高度下 25% 顶点）的 X/Z 中心对齐草垫圆心，
+      // 避免按整树 Box3 外框归心把树干甩到边缘
+      const boxT = new THREE.Box3().setFromObject(tree);
+      const yCut = boxT.min.y + (boxT.max.y - boxT.min.y) * 0.25;
+      let sx = 0, sz = 0, n = 0;
+      const v = new THREE.Vector3();
+      tree.updateWorldMatrix(true, true);
+      tree.traverse((o) => {
+        if (!o.isMesh) return;
+        const pos = o.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+          if (v.y <= yCut) { sx += v.x; sz += v.z; n++; }
+        }
+      });
+      if (n) { tree.position.x -= sx / n; tree.position.z -= sz / n; }
+    } else {
+      const box2 = new THREE.Box3().setFromObject(tree);
+      const center = box2.getCenter(new THREE.Vector3());
+      tree.position.x -= center.x;
+      tree.position.z -= center.z;
+    }
+    // 垂直贴地：trunkCenter 模式按「树干」（非叶网格）的最低处贴地——本模型叶片卡片
+    // 尖比树干底还低 1.26，按整树 Box3 贴地会把树干架空导致悬浮；
+    // yOffset 已由 normalizeInto 施加在 hostGroup 上，这里不再重复叠加
+    const LEAF_RE = /galho|leaf|leaves|foliage/i;
+    const groundBox = new THREE.Box3();
+    let trunkFound = false;
+    if (entry.trunkCenter) {
+      tree.updateWorldMatrix(true, true);
+      tree.traverse((o) => {
+        if (!o.isMesh) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        if (LEAF_RE.test(o.name || '') || mats.some((m) => LEAF_RE.test(m.name || ''))) return;
+        groundBox.expandByObject(o);
+        trunkFound = true;
+      });
+    }
+    if (!trunkFound) groundBox.setFromObject(tree);
+    tree.position.y -= groundBox.min.y;     // 树干底部贴地
+    hostGroup.remove(...removeTargets);
+    hostGroup.add(tree);
+    registerShadowsAndGlow(tree);
+    if (entry.leafFix) fixSummerTreeMaterials(tree);
+    if (entry.colorFix) fixSummerTreeColors(tree);
+    if (opts.onApplied) opts.onApplied(tree);
+    modelSwapListeners.forEach((fn) => fn(entry.id));
+  }).catch(() => console.info(`[loader] ${entry.id} 真模型加载失败，保留占位模型: ${url}`));
+}
+
+// ============================================================================
 // 自动归心 / 贴地 / 等比缩放
 //   返回外层 Group：内部模型缩放至 targetHeight * scaleMultiplier，
 //   min.y 对齐 Group 的 y=0，水平中心对齐 (0,0)，再叠加 yOffset。
@@ -507,15 +1086,19 @@ export async function loadEntry(entry) {
   let inner = null;
   if (entry.modelUrl) {
     try {
-      const gltf = await gltfLoader.loadAsync(entry.modelUrl);
-      inner = gltf.scene;
+      inner = (await loadGlbOnce(entry.modelUrl)).clone();   // 同 url 仅加载 1 次，克隆复用
     } catch {
       console.info(`[loader] ${entry.id} 模型加载失败，使用占位模型: ${entry.modelUrl}`);
     }
   }
   if (!inner) inner = buildPlaceholder(entry);
+  if (entry.matteFix) cloneAndFixMaterials(inner, { metalness: 0, roughness: 0.85, flatShading: true });
+  if (entry.stoneFix) cloneAndFixMaterials(inner, { metalness: 0.05, roughness: 0.86, warmTint: '#EDE6DF' });
   registerShadowsAndGlow(inner);
-  return normalizeInto(entry, inner);
+  if (entry.materialRepair) repairAutumnField(inner);
+  const outer = normalizeInto(entry, inner);
+  if (entry.fountainWater && entry.fountainWater.enabled) attachFountainWater(outer, entry);
+  return outer;
 }
 
 // 重新按 entry 参数归一化（调试面板实时改 targetHeight / scaleMultiplier / yOffset 用）
