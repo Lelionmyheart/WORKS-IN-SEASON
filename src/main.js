@@ -12,6 +12,7 @@ import { SeasonParticles } from './particles.js';
 import { makePlaceholderCanvas } from './textures.js';
 import { buildGroundDetails } from './ground.js';
 import { initDebugPanel } from './debugPanel.js';
+import { initResumeModal } from './resumeModal.js';
 import './style.css';
 
 const wrap01 = (t) => ((t % 1) + 1) % 1;
@@ -550,7 +551,10 @@ function buildUI() {
   document.getElementById('btn-overview').addEventListener('click', backToOverview);
   document.getElementById('panel-close').addEventListener('click', backToOverview);
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') backToOverview();
+    if (e.key === 'Escape') {
+      if (resumeModal.isOpen()) return;      // 弹窗自行处理 Esc，不触发返回全景
+      backToOverview();
+    }
   });
 }
 
@@ -591,6 +595,20 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downXY = null;
 
+// ---- 列车整组拾取 → 简历弹窗 ------------------------------------------------------------
+// trainGroups 用 getter 延迟取：真模型异步替换（rec.reload 换组）后仍命中最新组
+const resumeModal = initResumeModal({ orbit, resume: CONFIG.resume });
+const trainGroups = () =>
+  CONFIG.train.vehicles.map((v) => entries.get(v.id)?.group).filter(Boolean);
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (resumeModal.isOpen()) return;
+  pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  renderer.domElement.style.cursor =
+    raycaster.intersectObjects(trainGroups(), true).length ? 'pointer' : '';
+});
+
 renderer.domElement.addEventListener('pointerdown', (e) => { downXY = [e.clientX, e.clientY]; });
 renderer.domElement.addEventListener('pointerup', (e) => {
   if (!downXY) return;
@@ -600,14 +618,19 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObjects(stationRoots, true);
-  if (!hits.length) return;
-  let obj = hits[0].object;
-  while (obj) {
-    if (obj.userData && obj.userData.stationIndex !== undefined) {
-      goToStation(obj.userData.stationIndex);
-      return;
+  if (hits.length) {
+    let obj = hits[0].object;
+    while (obj) {
+      if (obj.userData && obj.userData.stationIndex !== undefined) {
+        goToStation(obj.userData.stationIndex);
+        return;
+      }
+      obj = obj.parent;
     }
-    obj = obj.parent;
+  }
+  // 命中列车整组（车头 + 两节车厢的任一子 mesh）→ 弹出简历，点击坐标用于开合动效
+  if (raycaster.intersectObjects(trainGroups(), true).length) {
+    resumeModal.open(e.clientX, e.clientY);
   }
 });
 
