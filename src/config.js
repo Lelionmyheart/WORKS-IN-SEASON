@@ -46,11 +46,32 @@ export const CONFIG = {
     },
   },
 
+  // ---- 中央池塘点击交互（点击水波纹 + 小海豚探头气泡） ------------------------
+  pondInteraction: {
+    enabled: true,
+    modelUrl: './models/dolphin_pond.glb',
+    targetHeight: 1.0,
+    // GLB 原始为侧视跃出水面弧线（嘴轴 (-X,+Y) 上挑，非轴对齐）；运行时 align 层
+    // 已按实测嘴轴/背脊轴做四元数校正，把嘴尖转到局部 +Z、背鳍到 +Y，
+    // 本值仅作残余微调：校正后嘴轴即 +Z，故取 0，任意角度鼻子都正对相机
+    facingOffsetDeg: 0,
+    // 绕 align 层 X 轴抬头角：45~55° 近乎垂直跃出，尾尖深埋水面下，不再断成浮空碎块
+    pitchUpDeg: 50,
+    text: 'Next stop: your team?',
+    staySeconds: 3.0,
+    riseSeconds: 0.45,
+    sinkSeconds: 0.45,
+    peekRatio: 0.55,
+    maxClickRadiusRatio: 0.5,
+    margin: 0.28,
+  },
+
   // ---- 地表细节（InstancedMesh 散布 + 雪地脚印） -----------------------------
   ground: {
     density: 1,            // 花草 / 落叶 / 雪堆密度倍率（0.5 稀疏 · 1 标准 · 1.5 茂密）
     // 雪地 3 个小脚印：04 冬雪屋门前开阔雪地，朝铁轨方向走去（全景与进站镜头均无遮挡）
-    footprint: { position: [-9.9, 11.0], rotationDeg: 45 },
+    // 位置/朝向随雪屋同步绕岛心旋转（Δθ=+3.26°），保持「门前朝铁轨」构图
+    footprint: { position: [-11.04, 10.89], rotationDeg: 41.74 },
   },
 
   // ---- 闭合环形铁轨 --------------------------------------------------------
@@ -107,9 +128,9 @@ export const CONFIG = {
       id: '01', season: 'spring', seasonLabel: '春',
       name: '教育科技', nameEn: 'EdTech Systems',
       themeColor: '#EDB3D0',
-      trackT: 0.125,
+      trackT: 0.1353,
       // 切向偏移机位：从站点侧前方看，列车（内侧轨道）与喷泉左右错开同框，不再互相遮挡
-      camPos: [15.6, 6.2, 3.4], camTarget: [8.7, 2.7, 8.7],
+      camPos: [15.79, 6.2, 2.39], camTarget: [9.24, 2.7, 8.12],
       intro: '为课堂与自学场景打造的教育科技产品，从 Web 系统到 Python 桌面工具，稳定、清晰、好维护。',
       tabs: [
         {
@@ -153,7 +174,7 @@ export const CONFIG = {
             droplets: { enabled: true, gravity: 4.2, speed: 0.9, size: 0.12, countScale: 1, spread: 1.0 },
           },
           targetHeight: 2.1, scaleMultiplier: 1,
-          position: [9.4, 0, 9.4], rotationDeg: [0, 45, 0], yOffset: 0,
+          position: [10.52, 0, 9.24], rotationDeg: [0, 48.69, 0], yOffset: 0,
         },
       ],
     },
@@ -161,8 +182,8 @@ export const CONFIG = {
       id: '02', season: 'summer', seasonLabel: '夏',
       name: '游戏作品', nameEn: 'Games',
       themeColor: '#9AD375',
-      trackT: 0.375,
-      camPos: [3.4, 6.8, -15.6], camTarget: [8.7, 3.3, -8.7],
+      trackT: 0.3855,
+      camPos: [2.36, 6.8, -15.79], camTarget: [8.11, 3.3, -9.26],
       intro: '轻松向的独立小游戏与交互原型，在茂盛的树荫下慢慢打磨手感与关卡。',
       works: [
         { title: '海岛跳跳乐', image: '', desc: '平台跳跃原型 · 关卡与手感打磨' },
@@ -178,7 +199,7 @@ export const CONFIG = {
           trunkCenter: false,
           colorFix: true,        // 恢复深暖木棕树干 + 明亮树冠配色
           targetHeight: 2.8, scaleMultiplier: 1,
-          position: [9.4, 0, -9.4], rotationDeg: [0, 135, 0], yOffset: 0,
+          position: [9.22, 0, -10.53], rotationDeg: [0, 138.79, 0], yOffset: 0,
         },
       ],
     },
@@ -186,9 +207,9 @@ export const CONFIG = {
       id: '03', season: 'autumn', seasonLabel: '秋',
       name: '界面与体验', nameEn: 'UI / UX',
       themeColor: '#E9A763',
-      trackT: 0.625,
+      trackT: 0.6162,
       // 农田占地最宽，机位再拉远一点
-      camPos: [-16.8, 6.4, -3.8], camTarget: [-8.7, 2.7, -8.7],
+      camPos: [-16.56, 6.4, -4.72], camTarget: [-8.21, 2.7, -9.17],
       intro: '克制、清晰、有呼吸感的界面与体验设计，像秋收一样把细节一筐筐归置好。',
       works: [
         { title: '手账 App 重设计', image: '', desc: '信息架构梳理 · 设计系统搭建' },
@@ -201,7 +222,8 @@ export const CONFIG = {
           // 该 GLB palette 贴图带无意义 alpha + alphaMode BLEND，需强制材质修复（仅对本模型生效）
           materialRepair: true,
           targetHeight: 1.5, scaleMultiplier: 1.4,
-          position: [-9.4, 0, -9.4], rotationDeg: [0, 135.615, 0], yOffset: 0,
+          // r 取 13.2：农田是四站中占地最宽的模型，14.0 时外缘悬空出岛，内移收进扇形带
+          position: [-8.81, 0, -9.83], rotationDeg: [0, 132.45, 0], yOffset: 0,
         },
       ],
     },
@@ -209,8 +231,8 @@ export const CONFIG = {
       id: '04', season: 'winter', seasonLabel: '冬',
       name: '平面与海报', nameEn: 'Print & Posters',
       themeColor: '#94D1ED',
-      trackT: 0.875,
-      camPos: [-3.8, 6.6, 16.4], camTarget: [-8.7, 3, 8.7],
+      trackT: 0.8660,
+      camPos: [-4.73, 6.6, 16.16], camTarget: [-9.18, 3, 8.19],
       portrait: true,
       intro: '以温暖纸感与留白为基调的海报与平面视觉，雪夜小屋里点着灯慢慢画。',
       works: [
@@ -227,7 +249,7 @@ export const CONFIG = {
           // minHeightRatio 积雪最低高度比 · strength 积雪强度
           winterSnow: { enabled: true, threshold: 0.45, softness: 0.18, minHeightRatio: 0.35, strength: 0.92 },
           targetHeight: 2.5, scaleMultiplier: 1.5,
-          position: [-9.4, 0, 9.4], rotationDeg: [0, 45.01, 0], yOffset: 0,
+          position: [-10.45, 0, 9.32], rotationDeg: [0, 41.75, 0], yOffset: 0,
         },
       ],
     },

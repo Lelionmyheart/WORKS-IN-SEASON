@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { gsap } from 'gsap';
 import { CONFIG } from './config.js';
-import { loadEntry, glowRegistry, modelSwapListeners, fountainWaterRegistry } from './loader.js';
+import { loadEntry, glowRegistry, modelSwapListeners, fountainWaterRegistry, loadProp } from './loader.js';
 import { SeasonParticles } from './particles.js';
 import { makePlaceholderCanvas } from './textures.js';
 import { buildGroundDetails } from './ground.js';
@@ -635,6 +635,363 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 });
 
 // ============================================================================
+// 中央池塘点击交互：点击水波纹（RingGeometry 对象池）+ 小海豚探头气泡
+//   状态机 idle → rising → staying → sinking → idle（该 GLB 无内置动画，浮动代替）
+// ============================================================================
+const PI_CFG = CONFIG.pondInteraction;
+let pondCtl = null;
+
+async function setupPondInteraction() {
+  if (!PI_CFG?.enabled) return null;
+  const pondMesh = scene.getObjectByName('pond');
+  if (!pondMesh) return null;
+
+  const pondCenter = new THREE.Vector3();
+  pondMesh.getWorldPosition(pondCenter);
+  const waterY = pondCenter.y;
+  // 真实水面内半径：取水面网格（非石沿）的世界缩放 × 圆半径，椭圆取短轴保守值
+  pondMesh.updateWorldMatrix(true, false);
+  const ws = new THREE.Vector3();
+  pondMesh.getWorldScale(ws);
+  const radiusParam = pondMesh.geometry?.parameters?.radius ?? CONFIG.island.pond.radius;
+  const waterR = radiusParam * Math.min(Math.abs(ws.x), Math.abs(ws.z));
+  renderer.localClippingEnabled = true;
+
+  // ---- 点击波纹对象池：5 个 RingGeometry 复用，扩散上限 = waterR − 距池心 ------------
+  const ripplePool = [];
+  const rippleGeo = new THREE.RingGeometry(0.85, 1.0, 48);
+  for (let i = 0; i < 5; i++) {
+    const m = new THREE.Mesh(rippleGeo, new THREE.MeshBasicMaterial({
+      color: '#FFFFFF', transparent: true, opacity: 0, depthWrite: false, depthTest: true,
+    }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = waterY + 0.005;
+    m.visible = false;
+    m.castShadow = false;
+    scene.add(m);
+    ripplePool.push({ mesh: m, t: 1, dur: 1.1, maxR: 1 });
+  }
+  let rippleCursor = 0;
+  function spawnRipple(x, z, wantR = 1.6) {
+    const r = ripplePool[rippleCursor++ % ripplePool.length];
+    r.mesh.position.set(x, waterY + 0.005, z);
+    r.mesh.visible = true;
+    r.t = 0;
+    // 最大扩散半径钳制在池水内：waterR − 命中点到池心距离（下限 0.05）
+    const d = Math.hypot(x - pondCenter.x, z - pondCenter.z);
+    r.maxR = Math.max(0.05, Math.min(wantR, waterR - d));
+  }
+
+  // ---- 小海豚：三层结构 ---------------------------------------------------------
+  // dolphinRoot（世界 x/y/z + 每帧 Y 轴朝向）→ dolphinAlign（一次性四元数校正朝向 + 抬头角）
+  // → dolphinModel（loadProp 归一化：同 url 仅加载 1 次、缩放到底面居中、SRGB 贴图）
+  // GLB 体检（解析 dolphin_pond.glb）：单 mesh 801 顶点，法线齐全无 NaN；256² RGBA 贴图
+  // alpha 全 255；alphaMode BLEND + doubleSided（「发虚被水面盖住」根因）；无 AnimationClip /
+  // 无 skin（不存在覆盖 root/align 的内置动画）；原始 Box3 ≈ 3.26×2.34×1.59，侧视跃出水面
+  // 弧线姿态：嘴轴 f≈(-0.841,0.52,-0.147)，背脊 d≈(0.52,0.841,0)，尾尖在 (+X,-Y)
+  let dolphinModel = null, dolphinH = 1, halfLen = 0.5, safeR = 0, centerLocked = false;
+  const dolphinRoot = new THREE.Group();
+  dolphinRoot.name = 'pond_dolphin_root';
+  const dolphinAlign = new THREE.Group();
+  dolphinAlign.name = 'pond_dolphin_align';
+  dolphinRoot.add(dolphinAlign);
+  scene.add(dolphinRoot);                          // 挂在未旋转场景根下，yaw 无需父组补偿
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -waterY);   // y >= waterY 才可见
+  try {
+    dolphinModel = await loadProp({
+      id: 'pond_dolphin', modelUrl: PI_CFG.modelUrl,
+      targetHeight: PI_CFG.targetHeight, scaleMultiplier: 1, yOffset: 0,
+    });
+  } catch {
+    console.info('[pond] 海豚模型加载失败，仅保留点击波纹：', PI_CFG.modelUrl);
+  }
+  if (dolphinModel) {
+    // ---- 材质强制不透明实心：根治「整只发虚、被蓝水面/白波纹盖住」 ------------------
+    // GLB 材质为 alphaMode BLEND + doubleSided：transparent 会关 depthWrite，与水面/
+    // 波纹互相穿透排序发虚。贴图 alpha 实测全 255 → 直接 opaque；若换贴图真带透明
+    // 通道则自动改走 alphaTest 裁边（保持实心，绝不回到 BLEND）
+    const textureHasAlpha = (map) => {
+      const img = map && map.image;
+      if (!img || !img.width) return false;
+      const cv = document.createElement('canvas');
+      cv.width = cv.height = 8;
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, 8, 8);
+      const d = ctx.getImageData(0, 0, 8, 8).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+      return false;
+    };
+    const forceSolid = (m) => {
+      const c = m.clone();                  // 仅海豚克隆材质挂水平裁剪面，不污染共享缓存
+      c.transparent = false;
+      c.opacity = 1;
+      c.depthWrite = true;
+      c.depthTest = true;
+      c.side = THREE.FrontSide;
+      c.alphaTest = textureHasAlpha(c.map) ? 0.4 : 0;
+      if (c.map) c.map.colorSpace = THREE.SRGBColorSpace;
+      c.clippingPlanes = [clipPlane];       // y >= waterY 才可见，水下部分被水平面裁掉
+      c.clipShadows = true;
+      c.needsUpdate = true;
+      return c;
+    };
+    dolphinModel.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      o.material = Array.isArray(o.material) ? o.material.map(forceSolid) : forceSolid(o.material);
+      o.castShadow = false;                 // 投影/接收全关：根治水下残影与鼻头暗块自阴影
+      o.receiveShadow = false;
+    });
+    // ---- align 层一次性校正：实测嘴轴 → 局部 +Z、背脊轴 → +Y，再绕 X 抬头 pitchUpDeg --
+    // qAlign 取 [r d f] 基矩阵的转置（正交阵的逆）：模型向量 f 映射到 +Z、d 到 +Y，
+    // r = d×f 保证右手系（取 f×d 会得到行列式 -1 的镜像，不是旋转）
+    const fAxis = new THREE.Vector3(-0.841, 0.52, -0.147).normalize();   // 模型局部实测嘴轴
+    const dAxis = new THREE.Vector3(0.52, 0.841, 0).normalize();         // 模型局部实测背脊轴
+    dAxis.addScaledVector(fAxis, -dAxis.dot(fAxis)).normalize();         // 格拉姆-施密特正交化
+    const rAxis = new THREE.Vector3().crossVectors(dAxis, fAxis);        // 右侧轴（右手系）
+    const qAlign = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(rAxis, dAxis, fAxis).transpose(),
+    );
+    const X_AXIS = new THREE.Vector3(1, 0, 0);
+    const qPitch = new THREE.Quaternion().setFromAxisAngle(X_AXIS, -rad(PI_CFG.pitchUpDeg));
+    dolphinAlign.quaternion.copy(qPitch).multiply(qAlign);
+    // align 内 Box3 中心归零：抬头旋转绕体轴心，模型不甩偏
+    const c = new THREE.Box3().setFromObject(dolphinModel).getCenter(new THREE.Vector3());
+    dolphinModel.position.sub(c);
+    dolphinAlign.add(dolphinModel);
+    dolphinModel.visible = false;
+    // ---- 姿态校验：世界坐标必须 snoutY > bodyCenterY > tailY，不满足立即翻转 pitch 符号 -
+    // 原始嘴尖/尾尖 GLB 局部坐标（体检解析得到）；root 此刻在原点，世界坐标即模型坐标
+    const innerM = dolphinModel.userData.inner || dolphinModel;
+    const SNOUT_RAW = new THREE.Vector3(-1.36, 1.33, -0.75);
+    const TAIL_RAW = new THREE.Vector3(1.83, 0.15, -0.25);
+    const tipWorld = (p) => p.applyMatrix4(innerM.matrixWorld);
+    dolphinRoot.updateMatrixWorld(true);
+    let snoutW = tipWorld(SNOUT_RAW.clone());
+    let tailW = tipWorld(TAIL_RAW.clone());
+    if (!(snoutW.y > tailW.y)) {
+      qPitch.setFromAxisAngle(X_AXIS, +rad(PI_CFG.pitchUpDeg));
+      dolphinAlign.quaternion.copy(qPitch).multiply(qAlign);
+      dolphinRoot.updateMatrixWorld(true);
+      snoutW = tipWorld(SNOUT_RAW.clone());
+      tailW = tipWorld(TAIL_RAW.clone());
+      console.warn('[pond] 抬头角方向与实测嘴轴相反，已翻转 rotation.x 符号');
+    }
+    const dsBox = new THREE.Box3().setFromObject(dolphinRoot);
+    const bodyW = dsBox.getCenter(new THREE.Vector3());
+    dolphinH = dsBox.getSize(new THREE.Vector3()).y || 1;
+    if (!(snoutW.y > bodyW.y && bodyW.y > tailW.y)) {
+      console.warn('[pond] 海豚姿态校验未通过 snout>body>tail:',
+        snoutW.y.toFixed(3), bodyW.y.toFixed(3), tailW.y.toFixed(3));
+    }
+    // 尾尖余量：rising/staying 全程 tailWorldY < waterY - 0.05（root 在 y=0 时尾尖即 tailW.y，
+    // peekY = waterY + 0.05·dolphinH，尾尖出水余量 = -0.05 - 0.05·dolphinH - tailW.y）
+    if (!(tailW.y < -0.05 - 0.05 * dolphinH)) {
+      console.warn('[pond] 尾尖出水余量不足: tailY=', tailW.y.toFixed(3), 'dolphinH=', dolphinH.toFixed(3));
+    }
+    // 实测包络（含抬头角）：水平半长 halfLen（任意 Y 朝向不出界；垂直高 dolphinH 已取值）
+    const ds = dsBox.getSize(new THREE.Vector3());
+    halfLen = Math.max(ds.x, ds.z) * 0.5;
+    // 双保险安全圈：点击波纹仍在鼠标处，海豚只在此小圈内探头
+    safeR = Math.max(0, Math.min(waterR * 0.35, waterR - halfLen - PI_CFG.margin));
+    if (waterR - halfLen - PI_CFG.margin <= 0) {
+      centerLocked = true;
+      console.warn('[pond] 海豚模型相对池塘过大，固定池心展示');
+    }
+  }
+
+  // ---- 柔和白沫环：贴住水面裁剪切口 (x, waterY+0.006, z)，掩盖水平断面生硬感 --------
+  const foam = new THREE.Mesh(
+    new THREE.RingGeometry(0.82, 1.0, 40),
+    new THREE.MeshBasicMaterial({ color: '#FFFFFF', transparent: true, opacity: 0, depthWrite: false, depthTest: true }),
+  );
+  foam.rotation.x = -Math.PI / 2;
+  foam.name = 'pond_foam';
+  foam.castShadow = false;
+  foam.visible = false;
+  scene.add(foam);
+
+  // ---- 复用 HTML 气泡（圆角毛玻璃胶囊 + 底部小尖角） ---------------------------
+  const bubble = document.createElement('div');
+  bubble.className = 'pond-bubble';
+  bubble.textContent = PI_CFG.text;
+  bubble.style.display = 'none';               // 初始隐藏（update 首次 staying 时才显示）
+  document.body.appendChild(bubble);
+  let bubbleHideTimer = null;
+
+  // ---- 状态机 ------------------------------------------------------------------
+  const S = { state: 'idle', t: 0, stayLeft: 0, x: 0, z: 0, bounceT: 1 };
+  // 模型已在 align 层 Box3 居中：top = y + H/2，按露出比例反推 root 高度
+  const hiddenY = () => waterY - dolphinH / 2 - 0.05;
+  const peekY = () => waterY + (PI_CFG.peekRatio - 0.5) * dolphinH;
+  const easeOutBack = (k) => {
+    const c1 = 1.70158, c3 = c1 + 1;
+    return 1 + c3 * (k - 1) ** 3 + c1 * (k - 1) ** 2;
+  };
+
+  function activateAt(px, pz) {
+    spawnRipple(px, pz, 1.6);                    // 扩散上限由 spawnRipple 按 waterR 钳制
+    if (!dolphinModel) return;
+    // 海豚探头点夹紧进安全圈（点击波纹仍留在鼠标命中处）
+    if (centerLocked) px = pondCenter.x, pz = pondCenter.z;
+    if (S.state === 'idle') {
+      S.x = px; S.z = pz;
+      dolphinRoot.position.set(px, hiddenY(), pz);
+      dolphinModel.visible = true;
+      S.state = 'rising';
+      S.t = 0;
+      S.bounceT = 1;
+    } else {
+      // 激活期间再点击：海豚挪到新点轻弹一下，并重置停留计时器
+      S.x = px; S.z = pz;
+      dolphinRoot.position.x = px;
+      dolphinRoot.position.z = pz;
+      S.bounceT = 0;
+      S.stayLeft = PI_CFG.staySeconds;
+      clearTimeout(bubbleHideTimer);
+      bubble.classList.remove('hiding');
+    }
+  }
+
+  // ---- 点击 / 悬停拾取（独立于站点/列车拾取，互不干扰） ------------------------
+  const pondRay = new THREE.Raycaster();
+  const pondPtr = new THREE.Vector2();
+  let pondDown = null;
+  renderer.domElement.addEventListener('pointerdown', (e) => { pondDown = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (!pondDown) return;
+    const moved = Math.hypot(e.clientX - pondDown[0], e.clientY - pondDown[1]);
+    pondDown = null;
+    if (moved > 6) return;                       // 拖拽视角不算点击
+    pondPtr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    pondRay.setFromCamera(pondPtr, camera);
+    const hit = pondRay.intersectObject(pondMesh, false)[0];
+    if (!hit) return;
+    // 夹紧活动半径：有海豚时按 safeR 安全圈（池心锁定则为 0），无海豚按 ratio 内圈
+    const dx = hit.point.x - pondCenter.x, dz = hit.point.z - pondCenter.z;
+    const d = Math.hypot(dx, dz);
+    const maxD = dolphinModel ? (centerLocked ? 0 : safeR) : waterR * PI_CFG.maxClickRadiusRatio;
+    const k = d > maxD && d > 0 ? maxD / d : 1;
+    activateAt(pondCenter.x + dx * k, pondCenter.z + dz * k);
+  });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (resumeModal.isOpen()) return;
+    pondPtr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    pondRay.setFromCamera(pondPtr, camera);
+    if (pondRay.intersectObject(pondMesh, false).length) {
+      renderer.domElement.style.cursor = 'pointer';
+    }
+  });
+
+  // ---- 每帧更新：波纹池 + 状态机 + 气泡投影 -------------------------------------
+  const proj = new THREE.Vector3();
+  const tmpRootPos = new THREE.Vector3();
+  const headBox = new THREE.Box3();
+  const toDolphin = new THREE.Vector3();
+  const camFwd = new THREE.Vector3();
+
+  function update(dt, t) {
+    for (const r of ripplePool) {
+      if (r.t >= r.dur) { r.mesh.visible = false; continue; }
+      r.t += dt;
+      const k = Math.min(r.t / r.dur, 1);
+      const ease = 1 - (1 - k) * (1 - k);
+      r.mesh.scale.setScalar(Math.max(0.05, r.maxR * ease));
+      r.mesh.material.opacity = 0.5 * (1 - k);
+      if (k >= 1) r.mesh.visible = false;
+    }
+    if (!dolphinModel) return;
+
+    // 柔和白沫环跟随探头点，掩盖水面水平裁剪的生硬切口（随升/沉淡入淡出）
+    if (S.state === 'idle') {
+      if (foam.visible) { foam.material.opacity = 0; foam.visible = false; }
+    } else {
+      foam.visible = true;
+      foam.position.set(dolphinRoot.position.x, waterY + 0.006, dolphinRoot.position.z);
+      foam.scale.setScalar(Math.max(0.05, halfLen * 1.2));
+      foam.material.opacity = S.state === 'sinking'
+        ? 0.3 * (1 - Math.min(S.t / PI_CFG.sinkSeconds, 1))
+        : S.state === 'rising'
+          ? 0.3 * Math.min(S.t / PI_CFG.riseSeconds, 1)
+          : 0.3 + Math.sin(t * 2.2) * 0.04;
+    }
+
+    // 非 idle 期间每帧锁定水平朝向（只动 Y 轴，防斜躺穿模）。align 层已把实测嘴轴
+    // 校正到局部 +Z：yaw = atan2(dx,dz) 即令 +Z（嘴尖）正对相机，facingOffsetDeg 只做微调
+    if (S.state !== 'idle') {
+      dolphinRoot.getWorldPosition(tmpRootPos);
+      dolphinRoot.rotation.y = Math.atan2(
+        camera.position.x - tmpRootPos.x, camera.position.z - tmpRootPos.z,
+      ) + rad(PI_CFG.facingOffsetDeg);
+      // 双保险限位：root 水平位置始终夹在安全圈内，绝对撞不到石框
+      const adx = dolphinRoot.position.x - pondCenter.x;
+      const adz = dolphinRoot.position.z - pondCenter.z;
+      const ad = Math.hypot(adx, adz);
+      const lim = centerLocked ? 0 : safeR;
+      if (ad > lim && ad > 0) {
+        const ak = lim / ad;
+        dolphinRoot.position.x = pondCenter.x + adx * ak;
+        dolphinRoot.position.z = pondCenter.z + adz * ak;
+        S.x = dolphinRoot.position.x;
+        S.z = dolphinRoot.position.z;
+      }
+    }
+
+    let y = null;
+    if (S.state === 'rising') {
+      S.t += dt;
+      const k = Math.min(S.t / PI_CFG.riseSeconds, 1);
+      y = hiddenY() + (peekY() - hiddenY()) * easeOutBack(k);
+      if (k >= 1) {
+        S.state = 'staying';
+        S.stayLeft = PI_CFG.staySeconds;
+        spawnRipple(S.x, S.z, 0.55);             // 出水瞬间补一圈小波纹
+      }
+    } else if (S.state === 'staying') {
+      S.stayLeft -= dt;
+      y = peekY() + Math.sin(t * 2.2) * 0.02;    // 无内置动画：轻微浮动
+      if (S.stayLeft <= 0) {
+        S.state = 'sinking';
+        S.t = 0;
+        bubble.classList.add('hiding');          // 0.2s 淡出
+        bubbleHideTimer = setTimeout(() => { bubble.style.display = 'none'; }, 220);
+      }
+    } else if (S.state === 'sinking') {
+      S.t += dt;
+      const k = Math.min(S.t / PI_CFG.sinkSeconds, 1);
+      y = peekY() + (hiddenY() - peekY()) * (k * k);
+      if (k >= 1) {
+        S.state = 'idle';
+        dolphinModel.visible = false;
+        spawnRipple(S.x, S.z, 0.55);             // 入水瞬间补一圈小波纹
+      }
+    }
+    if (y !== null) {
+      if (S.bounceT < 0.3) {                     // 再点击的轻弹位移
+        S.bounceT += dt;
+        y += 0.07 * Math.sin(Math.PI * Math.min(S.bounceT / 0.3, 1));
+      }
+      dolphinRoot.position.y = y;
+    }
+    if (S.state === 'staying' || S.state === 'sinking') {
+      if (S.state === 'staying' && bubble.style.display !== 'block') {
+        bubble.style.display = 'block';
+        bubble.classList.remove('hiding');
+      }
+      headBox.setFromObject(dolphinModel);   // 每帧读最新世界 Box3 顶面中心投影
+      proj.set((headBox.min.x + headBox.max.x) / 2, headBox.max.y, (headBox.min.z + headBox.max.z) / 2)
+        .project(camera);
+      toDolphin.set(dolphinRoot.position.x - camera.position.x, 0, dolphinRoot.position.z - camera.position.z);
+      camera.getWorldDirection(camFwd);
+      bubble.style.left = `${(proj.x * 0.5 + 0.5) * innerWidth}px`;
+      bubble.style.top = `${(-proj.y * 0.5 + 0.5) * innerHeight - 12}px`;
+      bubble.style.visibility = (toDolphin.dot(camFwd) > 0 && proj.z < 1) ? 'visible' : 'hidden';
+    }
+  }
+
+  return { update };
+}
+
+// ============================================================================
 // 调试面板接入
 // ============================================================================
 function setupDebug() {
@@ -720,6 +1077,7 @@ function animate() {
 
   particles.update(dt, t);
   fountainWaterRegistry.forEach((u) => u.update(dt, t));   // 喷泉水体脉动
+  pondCtl?.update(dt, t);                                  // 池塘点击波纹 + 海豚状态机
 
   // 夏季水面波光
   if (pondMesh && summerActive) {
@@ -771,6 +1129,7 @@ window.addEventListener('resize', () => {
   await buildWorld();
   pondMesh = scene.getObjectByName('pond') || null;
   crownMesh = scene.getObjectByName('bigtree_crown') || null;
+  pondCtl = await setupPondInteraction();
   ripples = [];
   scene.traverse((o) => { if (o.name === 'pond_ripple') ripples.push(o); });
   buildUI();

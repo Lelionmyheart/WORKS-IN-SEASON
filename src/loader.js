@@ -1101,6 +1101,13 @@ export async function loadEntry(entry) {
   return outer;
 }
 
+// ---- 场景道具加载（中央池塘小海豚等）：同 url 仅加载 1 次后克隆，归一化；失败抛错 ----
+export async function loadProp(entry) {
+  if (!entry.modelUrl) return null;
+  const inner = (await loadGlbOnce(entry.modelUrl)).clone();
+  return normalizeInto(entry, inner);
+}
+
 // 重新按 entry 参数归一化（调试面板实时改 targetHeight / scaleMultiplier / yOffset 用）
 export function renormalize(outer, entry) {
   const inner = outer.userData.inner;
