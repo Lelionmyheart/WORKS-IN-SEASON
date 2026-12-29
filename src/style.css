@@ -212,6 +212,227 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 .work-card .wc-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
 .work-card .wc-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.6; }
 
+/* ---- 04 冬站系列海报 ------------------------------------------------------------
+   默认：按张数切列（3 张→3 列）；一屏排版（#panel.single）：2fr 3fr 一行 5 张 + 细分隔 */
+.works-series { margin-bottom: 18px; }
+.works-series:last-child { margin-bottom: 0; }
+.ws-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.ws-title { font-size: 13px; font-weight: 700; color: var(--ink-soft); margin: 0; }
+.ws-desc { font-size: 11px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.works-series .panel-works.series-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.works-series .panel-works.series-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.works-series .work-card img {
+  aspect-ratio: 3 / 4;
+  object-fit: contain;        /* 浅底完整显示，海报底部文字不再被裁 */
+  background: #F5F1E8;
+  max-height: none;
+  transition: transform 0.25s ease;
+}
+.works-series .work-card:hover img { transform: scale(1.02); }   /* 悬停微放大提示可点开灯箱 */
+.works-series .work-card .wc-body { padding: 6px 10px 8px; }
+.works-series .work-card .wc-title {
+  font-size: 11px;
+  margin-bottom: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;   /* 极窄单行小字，防撑高错位 */
+}
+/* ---- 04 冬站一屏三段排版（#panel.single）：居中标题 + 细横线，flex:1 分配高度 ----------
+   卡片帧尺寸由 JS 按素材真实比例计算（H = min(H_max, (W-(n-1)·gap)/Σr_i)），此处只定行为 */
+.ps-sec { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ps-head { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.ps-title { font-size: 12px; font-weight: 700; color: var(--ink-soft); white-space: nowrap; }
+.ps-line { flex: 1; height: 1px; background: var(--line); }
+.ps-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+.ps-card {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #111;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+}
+.ps-card img,
+.ps-card video.pv {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;        /* 帧=素材比例，contain 即完整显示：零裁切零留白不变形 */
+  transition: transform 0.25s ease;
+}
+.ps-card:hover img,
+.ps-card:hover video.pv { transform: scale(1.03); }   /* 悬停微放大提示可点开灯箱 */
+/* 左下角极简半透明深色小胶囊标题 */
+.ps-cap {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 16px);
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #F7F3EB;
+  background: rgba(24, 20, 16, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+/* 动画封面：居中播放图标 + 底部柔和暗渐变 */
+.ps-grad {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 42%;
+  background: linear-gradient(to top, rgba(10, 8, 6, 0.5), transparent);
+  pointer-events: none;
+}
+.ps-play {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.ps-play span {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(24, 20, 16, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ps-play span::after {
+  content: '';
+  border-left: 14px solid #F7F3EB;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  margin-left: 4px;
+}
+.ps-empty {
+  width: 100%;
+  height: 100%;
+  background: repeating-linear-gradient(45deg, #F5F1E8, #F5F1E8 12px, #ECE4D4 12px, #ECE4D4 24px);
+}
+
+/* ---- 04 冬站一屏零滚动排版（仅 #panel.single） ------------------------------------
+   顶部紧凑两行；海报行定高，视频区 flex:1 占满剩余高度 */
+#panel.single {
+  width: clamp(580px, 48vw, 760px);
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 20px 24px;
+}
+/* 顶栏与 02 完全一致的三行结构：第 1 行 no+季节胶囊（横排容器，不 stretch），
+   第 2 行主标题，第 3 行副标题；行 1 留 padding-right 避开右上角 × */
+#panel.single .panel-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 0;
+  padding-right: 40px;
+}
+#panel.single .panel-no { font-size: inherit; }          /* 沿用 .panel-no 44px，与 02 一致 */
+#panel.single .panel-season {
+  display: inline-flex;
+  width: fit-content;
+  flex-shrink: 0;
+  align-self: auto;
+}
+#panel.single h2 { display: block; font-size: 24px; font-weight: 700; margin: 10px 0 2px; }
+#panel.single .panel-en {
+  display: block;
+  margin: 0 0 10px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--ink-soft);
+}
+#panel.single .panel-intro,
+#panel.single .panel-actions { display: none; }
+#panel.single #panel-close { top: 14px; right: 16px; }
+#panel.single .panel-works { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding-top: 10px; }
+
+/* 逐帧动画封面与海报共用 .ps-card（上一版通栏视频区已移除，播放统一进灯箱） */
+/* 窄屏 ≤768px 或矮屏 <620px：回退可滚动，段落自然堆叠防裁切 */
+@media (max-width: 768px), (max-height: 620px) {
+  #panel.single { overflow-y: auto; }
+  #panel.single .panel-works { flex: none; }
+  .ps-sec { flex: none; }
+  .ps-row { flex: none; flex-wrap: wrap; }
+}
+
+/* ---- 全屏居中海报灯箱（高于作品展板 40，低于简历弹窗 60） -------------------------- */
+#lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(24, 20, 16, 0.86);
+  backdrop-filter: blur(6px);
+}
+#lightbox.open { display: flex; }
+#lightbox .lb-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 海报与视频统一：原比例完整显示，无裁切 / 无变形 / 无多余黑框 */
+#lightbox img,
+#lightbox video {
+  max-width: 88vw;
+  max-height: 82vh;
+  width: auto;
+  height: auto;
+  display: block;
+  border-radius: 10px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.4);
+  background: #000;
+}
+.lb-caption {
+  position: absolute;
+  bottom: 5vh;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #F7F3EB;
+  font-size: 14px;
+  letter-spacing: 0.05em;
+}
+#lightbox button {
+  position: absolute;
+  border: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #F7F3EB;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+#lightbox button:hover { background: rgba(255, 255, 255, 0.26); }
+.lb-close { top: 20px; right: 24px; }
+.lb-prev { left: 22px; top: 50%; transform: translateY(-50%); }
+.lb-next { right: 22px; top: 50%; transform: translateY(-50%); }
+
 .panel-actions { margin-top: 24px; display: flex; flex-direction: column; gap: 10px; }
 .btn-row { display: flex; gap: 10px; }
 .btn {

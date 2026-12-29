@@ -35,6 +35,14 @@ export const CONFIG = {
     rotationDeg: [0, 0, 0],
     yOffset: 0,
     radius: 18,
+    // 安全收缩目标：运行时按 4 站点真实 Box3 外缘 maxStationOuterR 实测收紧到
+    // maxStationOuterR + outerMargin（只改岛面几何外缘半径与撒点范围，岛体高度与
+    // 缩放不变 → 池塘 waterY / 海豚 / 站点 / 镜头坐标零变化）
+    outerMargin: 1.1,
+    shrinkEnabled: false,      // 手动锚定期：锁定底盘半径（站点坐标已人工微调，跳过自动收缩）
+    // 加厚浮岛底座：世界空间侧壁（不进入 island inner，岛顶面 y=0 严格不动）
+    // depth 向下延展 · bottomShrink 底部收窄比例
+    baseWall: { depth: 1.15, bottomShrink: 0.95 },
     // 岛心浅湖湾（已避开冬 / 春象限接缝）
     pond: { offset: [1.4, 0.8], radius: 2.6 },
     // 四象限地表底色（柔和奶油粉彩调，与站点主题色呼应）
@@ -94,6 +102,14 @@ export const CONFIG = {
   // ---- 小火车 --------------------------------------------------------------
   train: {
     cruiseSpeed: 0.012,
+    // 车头烟囱小烟团对象池：发射口 = loco_chimney 子网格顶面中心 + offset（世界坐标锁定）
+    smoke: {
+      enabled: true, count: 16, offset: [0, 0.04, 0],
+      interval: 0.3,          // 每 0.25~0.35s 一颗（±15% 随机）
+      lifeMin: 1.6, lifeMax: 2.2,
+      sizeMin: 0.28, sizeMax: 1.35,
+      rise: 0.38, drift: 0.1, opacity: 0.5,
+    },
     vehicles: [
       {
         id: 'train_loco', modelUrl: '', placeholderType: 'loco',
@@ -114,6 +130,15 @@ export const CONFIG = {
         forwardAxis: '+Z', arcDist: 0.042,
       },
     ],
+  },
+
+  // ---- 复用现有树木 GLB 的组团克隆（零新模型；不出底盘 / 避轨道 / 避池塘 / 避站点） ---
+  treeClones: {
+    enabled: true,
+    perSeason: 3,            // 每季 3 组（1+2+1 棵），全岛共 16 棵
+    scaleMin: 0.55,
+    scaleMax: 1.05,
+    seed: 20261230,          // 布局固定种子：每次加载克隆/石板位置稳定可复现（换布局改种子）
   },
 
   // ---- 简历弹窗（点击列车打开；PDF 文件放 public/ 下，改文件名只动这里） -------
@@ -174,7 +199,11 @@ export const CONFIG = {
             droplets: { enabled: true, gravity: 4.2, speed: 0.9, size: 0.12, countScale: 1, spread: 1.0 },
           },
           targetHeight: 2.1, scaleMultiplier: 1,
-          position: [10.52, 0, 9.24], rotationDeg: [0, 48.69, 0], yOffset: 0,
+          innerBoost: 1.9,        // 喷泉整组放大目标 1.8~2.0x（GLB 单 mesh，详见汇报）
+          innerBoostMin: 1.8,
+          labelLift: 0.4,         // 标签抬高，避免压住水柱顶部
+          fixed: true,            // 手动锚定：跳过 enlargeStation 坐标自动修正
+          position: [10.126, 0, 8.686], rotationDeg: [0, 48.69, 0], yOffset: 0,
         },
       ],
     },
@@ -199,6 +228,8 @@ export const CONFIG = {
           trunkCenter: false,
           colorFix: true,        // 恢复深暖木棕树干 + 明亮树冠配色
           targetHeight: 2.8, scaleMultiplier: 1,
+          innerBoost: 1.6,       // 仅绿树簇(树干+树冠)与小长椅放大 1.5~1.7x，草垫保持当前
+          fixed: true,           // 手动锚定
           position: [9.22, 0, -10.53], rotationDeg: [0, 138.79, 0], yOffset: 0,
         },
       ],
@@ -222,19 +253,47 @@ export const CONFIG = {
           // 该 GLB palette 贴图带无意义 alpha + alphaMode BLEND，需强制材质修复（仅对本模型生效）
           materialRepair: true,
           targetHeight: 1.5, scaleMultiplier: 1.4,
+          fixed: true,           // 手动锚定
           // r 取 13.2：农田是四站中占地最宽的模型，14.0 时外缘悬空出岛，内移收进扇形带
-          position: [-8.81, 0, -9.83], rotationDeg: [0, 132.45, 0], yOffset: 0,
+          position: [-8.81, 0, -10.147], rotationDeg: [0, 132.45, 0], yOffset: 0,
         },
       ],
     },
     {
-      id: '04', season: 'winter', seasonLabel: '冬',
-      name: '平面与海报', nameEn: 'Print & Posters',
+      id: '04', season: 'winter', seasonLabel: 'Winter', seasonLabelEn: 'Winter',
+      name: 'Print & Animation', nameEn: 'Print & Animation',
       themeColor: '#94D1ED',
       trackT: 0.8660,
       camPos: [-4.73, 6.6, 16.16], camTarget: [-9.18, 3, 8.19],
       portrait: true,
+      singleScreen: true,       // 一屏零滚动：一行 5 海报（2+3）+ 下方逐帧动画视频区
+      labelLift: 0.7,           // 标签抬高，避开屋顶十字尖角
       intro: '以温暖纸感与留白为基调的海报与平面视觉，雪夜小屋里点着灯慢慢画。',
+      // 04 冬站海报按系列分组（2+3 一行 5 张，点开进灯箱循环切换）
+      // 04 冬站三段一屏排版：系列一 3 张 / 系列二 2 张 / 逐帧动画封面 1 张（点开均进灯箱）
+      series: [
+        {
+          title: 'Series I · PSA Posters',
+          desc: '',
+          items: [
+            { title: 'Glacier Melt', image: './images/冰川融化.png', desc: '' },
+            { title: 'Ocean Protection', image: './images/海洋保护.png', desc: '' },
+            { title: 'Air Pollution', image: './images/空气污染.png', desc: '' },
+          ],
+        },
+        {
+          title: 'Series II · Culture Posters',
+          desc: '',
+          items: [
+            { title: 'Song Rhyme', image: './images/宋韵.png', desc: '' },
+            { title: 'Liangzhu', image: './images/良渚.png', desc: '' },
+          ],
+        },
+      ],
+      // 逐帧动画（侧栏仅封面入口，点击进全屏灯箱播放）
+      animations: [
+        { title: 'Four Seasons Rhapsody', desc: 'Frame-by-Frame', meta: '0:30', media: './animations/四季狂想.mp4', poster: '' },
+      ],
       works: [
         { title: '樱花祭主视觉', image: '', desc: '春季市集海报 · 柔粉单色印刷感' },
         { title: '铁道纪行系列', image: '', desc: '三连连幅 · 留白与描边的节奏' },
@@ -248,8 +307,11 @@ export const CONFIG = {
           // 程序化积雪参数：threshold 积雪法线阈值 · softness 过渡柔和度 ·
           // minHeightRatio 积雪最低高度比 · strength 积雪强度
           winterSnow: { enabled: true, threshold: 0.45, softness: 0.18, minHeightRatio: 0.35, strength: 0.92 },
-          targetHeight: 2.5, scaleMultiplier: 1.5,
-          position: [-10.45, 0, 9.32], rotationDeg: [0, 41.75, 0], yOffset: 0,
+          targetHeight: 2.5, scaleMultiplier: 2.3,
+          scaleBoost: 1.0,        // 2.3 顶点严格界 [路基外缘+0.2, 岛半径-0.3] 内；本行仅校验/居中
+          boundsIn: 0.2, boundsOut: 0.3, reGround: false,
+          fixed: true,            // 手动锚定：跳过 enlargeStation/reGround 等坐标自动修正
+          position: [-10.45, 0.545, 8.196], rotationDeg: [0, 41.75, 0], yOffset: 0,
         },
       ],
     },
@@ -270,8 +332,8 @@ export const CONFIG = {
     { id: 'tree_autumn_2', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 2.0, scaleMultiplier: 1, position: [-15.0, 0, -4.1], rotationDeg: [0, 170, 0], yOffset: 0, tint: '#D97F3E' },
     { id: 'tree_autumn_3', modelUrl: '', placeholderType: 'tree_autumn', targetHeight: 1.8, scaleMultiplier: 1, position: [-4.95, 0, -4.95], rotationDeg: [0, 300, 0], yOffset: 0, tint: '#C95F4A' },
     // 冬象限 · 积雪松树（tree_winter.glb 仅加载 1 次后 clone 复用，失败降级占位松树；scaleMultiplier 1.5 整体放大）
-    { id: 'tree_pine_1', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1.5, position: [-8.309, 0, 12.641], rotationDeg: [0, 10, 0], yOffset: 0 },
-    { id: 'tree_pine_2', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1.5, position: [-15.0, 0, 4.1], rotationDeg: [0, 95, 0], yOffset: 0 },
+    { id: 'tree_pine_1', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.4, scaleMultiplier: 1.5, position: [-2.794, 0, 12.151], rotationDeg: [0, 10, 0], yOffset: 0, fixed: true },
+    { id: 'tree_pine_2', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 2.1, scaleMultiplier: 1.5, position: [-14.257, 0, 2.738], rotationDeg: [0, 95, 0], yOffset: 0, fixed: true },
     { id: 'tree_pine_3', modelUrl: './models/tree_winter.glb', placeholderType: 'tree_pine_snow', targetHeight: 1.9, scaleMultiplier: 1.5, position: [-5.09, 0, 5.09], rotationDeg: [0, 180, 0], yOffset: 0 },
   ],
 

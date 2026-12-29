@@ -85,6 +85,26 @@ const railMat = new THREE.MeshStandardMaterial({ color: '#A79B87', roughness: 0.
 const sleeperMat = new THREE.MeshStandardMaterial({ color: '#96785A', roughness: 0.9 });
 const ballastMat = new THREE.MeshStandardMaterial({ color: '#D9CFBE', roughness: 0.95, metalness: 0.02 });
 
+// ---- 碎石环带噪点贴图（低饱和暖灰褐） ----------------------------------------------
+let gravelTexture = null;
+function makeGravelTexture() {
+  if (gravelTexture) return gravelTexture;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#C7B8A1';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 900; i++) {
+    const v = 145 + Math.floor(Math.random() * 70);
+    ctx.fillStyle = `rgba(${v},${v - 12},${v - 32},${0.25 + Math.random() * 0.4})`;
+    ctx.fillRect(Math.random() * 128, Math.random() * 128, 1.6, 1.6);
+  }
+  gravelTexture = new THREE.CanvasTexture(cv);
+  gravelTexture.wrapS = gravelTexture.wrapT = THREE.RepeatWrapping;
+  gravelTexture.colorSpace = THREE.SRGBColorSpace;
+  return gravelTexture;
+}
+
 function buildTrack() {
   // 清旧
   trackGroup.traverse((o) => { if (o.isMesh || o.isInstancedMesh) { o.geometry.dispose(); } });
@@ -138,6 +158,24 @@ function buildTrack() {
   sleepers.castShadow = sleepers.receiveShadow = true;
   trackGroup.add(sleepers);
 
+  // 极薄碎石环带：枕木正下方贴地（y=surfaceY+0.006 防 Z-fighting，比枕木略宽），
+  // 低饱和暖灰褐哑光 + 噪点贴图；不参与点击射线
+  {
+    const { minR, maxR } = trackBandR();
+    const tex = makeGravelTexture();
+    tex.repeat.set(48, 3);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(minR - 0.48, maxR + 0.48, 160),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.96, metalness: 0.02 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = surfaceY + 0.006;
+    ring.receiveShadow = true;
+    ring.castShadow = false;
+    ring.name = 'track_gravel';
+    trackGroup.add(ring);
+  }
+
   // 辅助线
   helperGroup.clear();
   controlSpheres.length = 0;
@@ -171,7 +209,8 @@ let surfaceY = 0.94;             // 岛屿草面世界高度（加载后实测�
 function refreshLabelAnchor(i) {
   const sb = new THREE.Box3().setFromObject(stationRoots[i]);
   const sc = sb.getCenter(new THREE.Vector3());
-  labelAnchors[i] = new THREE.Vector3(sc.x, sb.max.y + 0.5, sc.z);
+  const lift = 0.5 + (CONFIG.stations[i].labelLift ?? 0);    // 04 抬高避开屋顶十字尖角
+  labelAnchors[i] = new THREE.Vector3(sc.x, sb.max.y + lift, sc.z);
 }
 
 async function addEntry(entry, parent) {
@@ -215,9 +254,22 @@ async function buildWorld() {
     // 标签锚点：核心主体真实 Box3 顶部中心
     refreshLabelAnchor(CONFIG.stations.indexOf(st));
   }
+  // 01/02/04 放大（须在收缩底盘前：岛半径按放大后的站点外缘计算）
+  for (let i = 0; i < CONFIG.stations.length; i++) {
+    const m = CONFIG.stations[i].models[0];
+    if (CONFIG.stations[i].scaleBoost || m.innerBoost) await enlargeStation(i);
+  }
   for (const v of CONFIG.train.vehicles) await addEntry(v, scene);
-  for (const t of CONFIG.trees) await addEntry(t, scene);
+  // 安全收缩底盘（按站点 Box3 外缘），再建加厚底座侧壁；二者均不动岛体高度/缩放
+  await shrinkIsland(islandRec);
+  buildIslandBase();
+  for (const t of CONFIG.trees) {
+    const rec = await addEntry(t, scene);
+    if (keepTreeInside(rec)) movedTrees.push(t.id);   // 旧树越界自动内收
+  }
+  addTreeClones();                                   // 复用现有树木 GLB 组团克隆
   // 地表细节：花 / 草 / 落叶 / 雪堆 / 脚印，严格避让轨道、湖湾与站点底座
+  //（撒点由 buildGroundDetails 内部 R*0.84 + clear 双保险夹紧在新半径内）
   scene.add(buildGroundDetails({
     R: CONFIG.island.radius,
     y: surfaceY + 0.005,
@@ -279,6 +331,668 @@ function makeClearance() {
     for (const t of trees) if (Math.hypot(x - t.x, z - t.z) < 0.75 + r) return false;
     return true;
   };
+}
+
+// ---- 世界 Box3 水平外缘半径（8 角点距岛心最大值） --------------------------------
+function boxOuterR(b) {
+  let m = 0;
+  for (let i = 0; i < 8; i++) {
+    const x = i & 1 ? b.max.x : b.min.x;
+    const z = i & 4 ? b.max.z : b.min.z;
+    m = Math.max(m, Math.hypot(x, z));
+  }
+  return m;
+}
+
+// ---- 轨道水平半径带（采样闭合曲线） ------------------------------------------------
+function trackBandR() {
+  let minR = Infinity, maxR = 0;
+  if (curve) {
+    for (let i = 0; i < 160; i++) {
+      const p = curve.getPointAt(i / 160);
+      const r = Math.hypot(p.x, p.z);
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+    }
+  }
+  return { minR, maxR };
+}
+
+// ---- 安全收缩底盘半径：按 4 站点真实 Box3 外缘收紧 ----------------------------------
+// 只改岛面几何外缘半径与撒点范围；岛体高度与缩放不变 → surfaceY / 池塘 waterY /
+// 海豚 / 站点 / 镜头坐标零变化
+async function shrinkIsland(islandRec) {
+  if (CONFIG.island.shrinkEnabled === false) {
+    console.info(`[island] 底盘半径锁定（shrinkEnabled=false），保持 R=${CONFIG.island.radius}`);
+    return;
+  }
+  const stationOuter = Math.max(
+    ...stationRoots.map((r) => boxOuterR(new THREE.Box3().setFromObject(r))),
+    0,
+  );
+  const { maxR: trackOuter } = trackBandR();
+  const margin = CONFIG.island.outerMargin ?? 1.1;
+  const newR = Math.max(stationOuter, trackOuter + 0.6) + margin;
+  if (newR >= CONFIG.island.radius - 0.01) {
+    console.info(`[island] 底盘半径保持 ${CONFIG.island.radius}（maxStationOuterR=${stationOuter.toFixed(2)}，无需收缩）`);
+    return;
+  }
+  const oldR = CONFIG.island.radius;
+  CONFIG.island.radius = +newR.toFixed(2);
+  console.info(`[island] 底盘半径 ${oldR} → ${CONFIG.island.radius}（maxStationOuterR=${stationOuter.toFixed(2)} + margin ${margin}，轨道外缘 ${trackOuter.toFixed(2)}）`);
+  await islandRec.reload();
+  // 防御性复测：岛体缩放不变时 surfaceY 必然不变；万一漂移则重建轨道（站点/池塘 y 不受影响）
+  const grass = islandRec.group.getObjectByName('island_grass');
+  if (grass) {
+    islandRec.group.updateMatrixWorld(true);
+    const sy = new THREE.Box3().setFromObject(grass).max.y;
+    if (Math.abs(sy - surfaceY) > 1e-4) {
+      surfaceY = sy;
+      CONFIG.rail.baseY = surfaceY + 0.1;
+      buildTrack();
+      console.warn('[island] surfaceY 漂移，已同步轨道高度:', surfaceY.toFixed(4));
+    }
+  }
+}
+
+// ---- 站点真实顶点 XZ 到岛心半径范围（不用 Box3 空域角点） ---------------------------
+const _vrV = new THREE.Vector3();
+function vertexRadiusRange(root) {
+  root.updateWorldMatrix(true, true);
+  let rIn = Infinity;
+  let rOut = 0;
+  root.traverse((o) => {
+    if (!o.isMesh) return;                                  // Points（水滴）等非网格跳过
+    const pos = o.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      _vrV.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      const r = Math.hypot(_vrV.x, _vrV.z);
+      if (r < rIn) rIn = r;
+      if (r > rOut) rOut = r;
+    }
+  });
+  if (!isFinite(rIn)) rIn = 0;
+  return { rIn, rOut };
+}
+
+// ---- 01/02/04 站点放大：真实顶点半径判据 [路基外缘+0.1, 岛半径-0.15]，卡界自动降档 ----
+// scaleBoost 模式（01/04）：整站等比放大（04 配置已写 2.625 → boost 1.0 仅校验）
+// innerBoost 模式（02）：草垫保持当前，仅绿树簇 + 小长椅放大 1.5~1.7x（贴地不悬空）
+// 真模型异步替换后复测只降不升 → 必收敛；喷泉水体按缩放后 Box3 构建自动同步
+async function enlargeStation(i) {
+  const st = CONFIG.stations[i];
+  const model = st.models[0];
+  const rec = entries.get(model.id);
+  if (!rec || (!st.scaleBoost && !model.innerBoost)) return;
+  if (model.fixed) {
+    console.info(`[station] ${st.id} 手动锚定（fixed），跳过 enlargeStation 自动修正`);
+    return;
+  }
+  if (st._enlarging) return;
+  st._enlarging = true;
+  try {
+    const innerMode = !st.scaleBoost && !!model.innerBoost;
+    if (st._scaleBase === undefined) st._scaleBase = model.scaleMultiplier ?? 1;
+    if (st._boost === undefined) st._boost = st.scaleBoost ?? model.innerBoost ?? 1;
+    const floor = innerMode ? (model.innerBoostMin ?? 1.5) : 1.0;
+    const mIn = model.boundsIn ?? 0.1;                       // 内缘余量（04 用 0.2）
+    const mOut = model.boundsOut ?? 0.15;                    // 外缘余量（04 用 0.3）
+    const rMin = trackBandR().maxR + 0.48 + mIn;             // 路基外缘 + mIn
+    const rMax = () => CONFIG.island.radius - mOut;
+    const EPS = 0.05;
+    const mp = model.position;
+    const th = Math.atan2(mp[2], mp[0]);
+    let rIn = 0;
+    let rOut = 0;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      if (innerMode) model.innerBoost = +st._boost.toFixed(3);
+      else model.scaleMultiplier = +(st._scaleBase * st._boost).toFixed(3);
+      await rec.reload();
+      rec.group.position.x = mp[0];                          // reload 复制旧位，对齐 entry
+      rec.group.position.z = mp[2];
+      rec.group.updateMatrixWorld(true);
+      ({ rIn, rOut } = vertexRadiusRange(rec.group));
+      console.info(`[station] ${st.id} ${innerMode ? 'innerBoost' : 'scale'}=${innerMode ? model.innerBoost : model.scaleMultiplier} 顶点界[${rIn.toFixed(2)}, ${rOut.toFixed(2)}] 目标界[${rMin.toFixed(2)}, ${rMax().toFixed(2)}]`);
+      if (rIn >= rMin - EPS && rOut <= rMax() + EPS) break;  // 界内，完成
+      // 沿原 θ 微挪 r 居中
+      const half = (rOut - rIn) / 2;
+      const mid = (rIn + rOut) / 2;
+      const lo = rMin + half - EPS;
+      const hi = rMax() - half + EPS;
+      const d = Math.hypot(mp[0], mp[2]);
+      if (lo <= hi) {
+        const nd = d + Math.min(Math.max(mid, lo), hi) - mid;
+        if (Math.abs(nd - d) > 0.005) {
+          mp[0] = +(Math.cos(th) * nd).toFixed(2);
+          mp[2] = +(Math.sin(th) * nd).toFixed(2);
+          continue;
+        }
+      }
+      if (st._boost <= floor + 0.001) break;                 // 到下限仍卡界：保持该档
+      st._boost = Math.max(floor, st._boost - 0.0625);       // 降档复测
+    }
+    refreshLabelAnchor(i);                                   // 刷新标签锚点（镜头不动）
+    console.info(`[station] ${st.id} 完成: ${innerMode ? `innerBoost ${model.innerBoost}` : `scaleMultiplier ${model.scaleMultiplier}`}，r=${Math.hypot(mp[0], mp[2]).toFixed(2)}，顶点余量 内=${(rIn - rMin).toFixed(2)} 外=${(rMax() - rOut).toFixed(2)}`);
+    // 贴地修正：按世界 minY 重算 yOffset，严格贴合 surfaceY（04 底座/台阶防陷地/悬空）
+    if (model.reGround) {
+      rec.group.updateMatrixWorld(true);
+      const minY = new THREE.Box3().setFromObject(rec.group).min.y;
+      const dy = surfaceY - minY;
+      if (Math.abs(dy) > 0.01) {
+        model.yOffset = +((model.yOffset || 0) + dy).toFixed(3);
+        await rec.reload();
+        rec.group.position.x = mp[0];
+        rec.group.position.z = mp[2];
+        console.info(`[station] ${st.id} 贴地修正 yOffset → ${model.yOffset}（minY 偏差 ${dy.toFixed(3)}）`);
+      }
+    }
+  } finally {
+    st._enlarging = false;
+  }
+}
+
+// ---- 加厚浮岛底座（世界空间侧壁，不进入 island inner → 岛顶面 y=0 / waterY 零变化） --
+// 微倒角上沿 + 暖棕陶土圆台侧壁 + 底部径向渐变投影；不参与任何点击射线
+let islandBaseWall = null;
+let underglowTexture = null;
+function makeUnderglowTexture() {
+  if (underglowTexture) return underglowTexture;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 256;
+  const ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 128);
+  g.addColorStop(0, 'rgba(110,95,78,0.34)');
+  g.addColorStop(0.55, 'rgba(110,95,78,0.15)');
+  g.addColorStop(1, 'rgba(110,95,78,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  underglowTexture = new THREE.CanvasTexture(cv);
+  return underglowTexture;
+}
+function buildIslandBase() {
+  const rec = entries.get('island');
+  if (!rec) return;
+  if (islandBaseWall) { scene.remove(islandBaseWall); islandBaseWall = null; }
+  const inner = rec.group.userData.inner;
+  const s = inner ? Math.abs(inner.scale.x) : 1;
+  const rimR = CONFIG.island.radius * 0.985 * s;           // 草盘外缘世界半径
+  const bw = CONFIG.island.baseWall || {};
+  const depth = bw.depth ?? 1.15;
+  const shrink = bw.bottomShrink ?? 0.95;
+  const g = new THREE.Group();
+  g.name = 'island_basewall';
+  const solid = (geo, color, roughness, y, name) => {
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.02 }));
+    m.position.y = y;
+    m.name = name;
+    m.castShadow = false;                                  // 悬空侧壁无接收面，关掉省阴影图
+    m.receiveShadow = false;
+    g.add(m);
+    return m;
+  };
+  // 微倒角上沿（厚 0.22）：草盘下缘 → 侧壁的圆润过渡
+  solid(new THREE.CylinderGeometry(rimR + 0.012, rimR * 0.868, 0.22, 96), '#C8A87E', 0.9, -0.09, 'island_chamfer');
+  // 暖棕陶土圆台侧壁：向下延展 depth，底部收窄 shrink，低模哑光
+  solid(new THREE.CylinderGeometry(rimR * 0.868, rimR * 0.868 * shrink, depth, 96), '#B08A5E', 0.92, -0.2 - depth / 2, 'island_wall');
+  // 底座正下方柔和浅暖灰径向渐变投影（depthWrite:false，无锯齿）
+  const glow = new THREE.Mesh(
+    new THREE.CircleGeometry(rimR * 1.5, 48),
+    new THREE.MeshBasicMaterial({ map: makeUnderglowTexture(), transparent: true, depthWrite: false }),
+  );
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = -0.24 - depth;
+  glow.name = 'island_underglow';
+  glow.castShadow = false;
+  glow.receiveShadow = false;
+  g.add(glow);
+  g.traverse((o) => { o.raycast = () => {}; });            // 严禁干扰池塘/列车点击射线
+  scene.add(g);
+  islandBaseWall = g;
+}
+
+// ---- 旧树越界自动内收（同方位角沿径向内移，避开铁轨/站点净空），返回是否移动过 ------
+function keepTreeInside(rec) {
+  if (rec.entry.fixed) return false;                       // 手动锚定：不内收
+  const R = CONFIG.island.radius;
+  const b = new THREE.Box3().setFromObject(rec.group);
+  const outer = boxOuterR(b);
+  if (outer <= R - 0.45) return false;
+  const size = b.getSize(new THREE.Vector3());
+  const canopyR = Math.max(size.x, size.z) / 2;
+  const p = rec.group.position;
+  const d = Math.hypot(p.x, p.z) || 1;
+  const target = Math.max(1.5, R - 0.45 - canopyR);
+  const az = Math.atan2(p.z, p.x);
+  const clearFn = makeClearance();
+  let nx = Math.cos(az) * target;
+  let nz = Math.sin(az) * target;
+  for (const da of [0.1, -0.1, 0.22, -0.22, 0.38, -0.38, 0.6, -0.6]) {
+    const x = Math.cos(az + da) * target;
+    const z = Math.sin(az + da) * target;
+    if (clearFn(x, z, canopyR * 0.5)) { nx = x; nz = z; break; }
+  }
+  rec.entry.position[0] = +nx.toFixed(2);
+  rec.entry.position[2] = +nz.toFixed(2);
+  p.x = nx;
+  p.z = nz;
+  console.info(`[trees] 旧树内收 ${rec.entry.id}: 半径 ${d.toFixed(2)} → ${Math.hypot(nx, nz).toFixed(2)}（外缘 ${outer.toFixed(2)} > 界 ${(R - 0.45).toFixed(2)}）`);
+  return true;
+}
+
+// ---- 季节扇区工具：象限边界放错季树是红线，落点/挪移一律按扇区硬约束 -------------
+// config 四季象限：春 0~90° · 冬 90~180° · 秋 180~270° · 夏 270~360°
+function sectorOfDeg(azDeg) {
+  const a = ((azDeg % 360) + 360) % 360;
+  if (a < 90) return 'spring';
+  if (a < 180) return 'winter';
+  if (a < 270) return 'autumn';
+  return 'summer';
+}
+// 方位角到某季节扇区的角距（度，扇区内为 0）
+function azSectorDist(azDeg, sector) {
+  const a = ((azDeg % 360) + 360) % 360;
+  const ranges = { spring: [0, 90], winter: [90, 180], autumn: [180, 270], summer: [270, 360] };
+  const [s0, s1] = ranges[sector] || [0, 0];
+  const mid = (s0 + s1) / 2;
+  const half = (s1 - s0) / 2;
+  const diff = Math.abs(((a - mid) % 360 + 540) % 360 - 180);
+  return Math.max(0, diff - half);
+}
+// 固定种子伪随机（克隆树/石板布局用，保证每次加载稳定可复现）
+function makeRnd(seed) {
+  let s = (seed ?? 1) >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+// 每季安全域：θ_mid ± 24°（θ_mid 为四季象限中轴 45/135/225/315°，与岛面 shader 纯色中心角一致）
+const SEASON_ZONE_HALF_DEG = 24;
+function treeSeasonOf(idOrLabel) {
+  if (/sakura/.test(idOrLabel)) return 'spring';
+  if (/palm/.test(idOrLabel)) return 'summer';
+  if (/autumn/.test(idOrLabel)) return 'autumn';
+  if (/pine/.test(idOrLabel)) return 'winter';
+  return null;
+}
+
+// ---- 复用现有树木 GLB 组团克隆（零新模型；保持原材质/阴影） --------------------------
+// 每棵同时满足：centerDist + canopyR <= R-0.5 · 避开轨道净空 · 距池塘石框 >= canopyR+0.45
+// · 不侵入站点 Box3（makeClearance）· 站点正前方留路不挡 01~04 镜头
+const newTrees = [];
+function addTreeClones() {
+  const cfg = CONFIG.treeClones;
+  if (!cfg?.enabled) return;
+  const rnd = makeRnd(cfg.seed);                           // 固定种子：布局稳定可复现
+  const R = CONFIG.island.radius;
+  const clearFn = makeClearance();
+  const pond = CONFIG.island.pond;
+  const pondSafe = Math.hypot(pond.offset[0], pond.offset[1]) + pond.radius + 0.45;
+  const srcIds = {
+    spring: 'tree_sakura_1', summer: 'tree_palm_1',
+    autumn: 'tree_autumn_1', winter: 'tree_pine_1',
+  };
+  const { minR: tIn } = trackBandR();
+  const clusterPattern = [1, 2, 1];                          // 3 组/季 → 全岛 16 棵
+  for (const st of CONFIG.stations) {
+    const srcRec = entries.get(srcIds[st.season]);
+    if (!srcRec) continue;
+    const mp = st.models[0].position;
+    const stAz = Math.atan2(mp[2], mp[0]);
+    const stDist = Math.hypot(mp[0], mp[2]);
+    for (let c = 0; c < Math.min(cfg.perSeason, clusterPattern.length); c++) {
+      const side = c === 1 ? -1 : 1;                         // 站点侧后方左右交替
+      const az = stAz + side * (0.5 + rnd() * 0.28);
+      for (let k = 0; k < clusterPattern[c]; k++) {
+        const clone = srcRec.group.clone(true);
+        clone.scale.setScalar(cfg.scaleMin + rnd() * (cfg.scaleMax - cfg.scaleMin));
+        clone.rotation.y = rnd() * Math.PI * 2;
+        clone.updateMatrixWorld(true);
+        const cs = new THREE.Box3().setFromObject(clone).getSize(new THREE.Vector3());
+        const canopyR = Math.max(cs.x, cs.z) / 2;
+        let placed = false;
+        for (let tries = 0; tries < 30 && !placed; tries++) {
+          const outerBand = tries < 18;                      // 优先站点圈外后方，其次内圈角落
+          const rr = outerBand
+            ? stDist + 0.9 + rnd() * 1.6
+            : 6.8 + rnd() * Math.max(0.5, tIn - 8.1);
+          const aa = az + (rnd() - 0.5) * 0.24;
+          if (azSectorDist(aa * 180 / Math.PI, st.season) > SEASON_ZONE_HALF_DEG) continue;   // 跨季红线
+          const x = Math.cos(aa) * rr;
+          const z = Math.sin(aa) * rr;
+          if (Math.hypot(x, z) + canopyR > R - 0.5) continue;
+          if (Math.hypot(x - pond.offset[0], z - pond.offset[1]) < pondSafe + canopyR) continue;
+          if (Math.abs(Math.atan2(Math.sin(aa - stAz), Math.cos(aa - stAz))) < 0.14
+            && Math.abs(rr - stDist) < 2.6) continue;        // 站点正前方：留给石板路与镜头
+          if (!clearFn(x, z, canopyR * 0.55)) continue;
+          clone.position.set(x, surfaceY, z);
+          placed = true;
+        }
+        if (!placed) { console.info(`[trees] ${st.season} 克隆树无安全位，跳过`); continue; }
+        clone.name = `tree_clone_${st.season}_${c}_${k}`;
+        scene.add(clone);
+        newTrees.push({ label: clone.name, obj: clone });
+      }
+    }
+  }
+  console.info(`[trees] 新增克隆树 ${newTrees.length} 棵`);
+}
+
+// ---- 轨道内圈石板位置登记（供树 vs 石板重合校验） ----------------------------------
+const stonePlacements = [];
+
+// ---- 四向石板小路：中央池塘石框外缘 → 内轨前（仅轨道内圈一段，不穿插轨条） ------------
+// 扁平不规则低模圆石（7 边扁圆柱）错落贴地，奶油灰呼应池塘石沿；不参与点击射线
+function buildStonePaths() {
+  stonePlacements.length = 0;
+  const pond = CONFIG.island.pond;
+  const pondOuter = Math.hypot(pond.offset[0], pond.offset[1]) + pond.radius + 0.55;
+  const { minR: tIn } = trackBandR();
+  const placements = [];
+  CONFIG.stations.forEach((st) => {
+    const mp = st.models[0].position;
+    const az = Math.atan2(mp[2], mp[0]);                     // 站点方位 = 该季扇区中轴方向
+    // 只保留内圈段：池塘石框外缘 → 内轨前；轨道外圈（含喷泉前广场外）石板一律不生成
+    const segs = [
+      [pondOuter, tIn - 0.55],
+    ];
+    for (const [r0, r1] of segs) {
+      if (r1 - r0 < 0.7) continue;
+      const n = Math.max(3, Math.round((r1 - r0) / 0.8));
+      for (let i = 0; i <= n; i++) {
+        const rr = r0 + ((r1 - r0) * i) / n + (Math.random() - 0.5) * 0.14;
+        const aa = az + (Math.random() - 0.5) * 0.05;
+        placements.push({ x: Math.cos(aa) * rr, z: Math.sin(aa) * rr, s: 0.26 + Math.random() * 0.16 });
+      }
+    }
+  });
+  if (!placements.length) return;
+  const rnd = makeRnd((CONFIG.treeClones?.seed ?? 1) + 7);   // 固定种子：石板布局稳定可复现
+  const geo = new THREE.CylinderGeometry(1, 1.08, 1, 7);
+  const inst = new THREE.InstancedMesh(
+    geo,
+    new THREE.MeshStandardMaterial({ color: '#D9CDB4', roughness: 0.95, metalness: 0.02 }),
+    placements.length,
+  );
+  const dummy = new THREE.Object3D();
+  placements.forEach((p, i) => {
+    dummy.position.set(p.x, surfaceY + 0.014, p.z);
+    dummy.rotation.set(0, rnd() * Math.PI, 0);
+    dummy.scale.set(p.s, p.s * 0.3, p.s * (0.8 + rnd() * 0.35));
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+    stonePlacements.push({ x: p.x, z: p.z, r: p.s * 1.15 });   // 登记外接半径
+  });
+  inst.castShadow = false;
+  inst.receiveShadow = true;
+  inst.name = 'stone_paths';
+  inst.raycast = () => {};
+  scene.add(inst);
+}
+
+// ---- 树挪移：以原方位角/半径为偏好环形搜索全约束空位 -------------------------------
+// 约束：不出底盘（R-0.45）· 池塘安全距 · 轨道/站点净空（makeClearance）·
+// 树间距（canopyR_A+canopyR_B+0.35）· 石板路（stoneR+trunkR+0.45）
+function treeSpotFree(x, z, self, trees) {
+  const trunkR = Math.max(0.15, self.canopyR * 0.18);
+  for (const o of trees) {
+    if (o === self || !o.obj.parent) continue;
+    const need = self.canopyR + o.canopyR + 0.35;
+    if (Math.hypot(x - o.obj.position.x, z - o.obj.position.z) < need) return false;
+  }
+  for (const s of stonePlacements) {
+    if (Math.hypot(x - s.x, z - s.z) < s.r + trunkR + 0.45) return false;
+  }
+  return true;
+}
+function relocateTree(t, trees) {
+  const R = CONFIG.island.radius;
+  const pond = CONFIG.island.pond;
+  const pondSafe = Math.hypot(pond.offset[0], pond.offset[1]) + pond.radius + 0.45;
+  const clearFn = makeClearance();
+  const p = t.obj.position;
+  const d0 = Math.hypot(p.x, p.z) || 1;
+  const az0 = Math.atan2(p.z, p.x);
+  const homeSeason = treeSeasonOf(t.label);
+  const azStep = [0, 0.14, -0.14, 0.28, -0.28, 0.45, -0.45, 0.7, -0.7, 1.0, -1.0];
+  const rMul = [1, 1.08, 0.92, 1.16, 0.84, 1.28, 0.74];
+  for (const rm of rMul) {
+    for (const da of azStep) {
+      const azDeg = (az0 + da) * 180 / Math.PI;
+      if (homeSeason && azSectorDist(azDeg, homeSeason) > SEASON_ZONE_HALF_DEG) continue;   // 跨季红线
+      const rr = Math.min(d0 * rm, R - 0.5 - t.canopyR);
+      if (rr < 2.5) continue;
+      const x = Math.cos(az0 + da) * rr;
+      const z = Math.sin(az0 + da) * rr;
+      if (Math.hypot(x, z) + t.canopyR > R - 0.45) continue;
+      if (Math.hypot(x - pond.offset[0], z - pond.offset[1]) < pondSafe + t.canopyR) continue;
+      if (!clearFn(x, z, t.canopyR * 0.55)) continue;
+      if (!treeSpotFree(x, z, t, trees)) continue;
+      const old = `(${p.x.toFixed(2)}, ${p.z.toFixed(2)})`;
+      p.x = x;
+      p.z = z;
+      if (!t.isClone) {
+        const en = CONFIG.trees.find((e) => e.id === t.label);
+        if (en) { en.position[0] = +x.toFixed(2); en.position[2] = +z.toFixed(2); }
+      }
+      console.info(`[trees] 挪移 ${t.label}: ${old} → (${x.toFixed(2)}, ${z.toFixed(2)})`);
+      return true;
+    }
+  }
+  return false;
+}
+function removeCloneTree(t, trees) {
+  t.obj.parent && t.obj.parent.remove(t.obj);
+  const i = newTrees.findIndex((n) => n.label === t.label);
+  if (i >= 0) newTrees.splice(i, 1);
+  console.info(`[trees] 区域拥挤且无安全空位，移除克隆树 ${t.label}（保留原景树）`);
+}
+
+// ---- 全局重合排查：树 vs 轨道内圈石板、树 vs 树 ------------------------------------
+// 原景树优先保留：能挪则挪；克隆树挪不开才移除并记录
+// ---- 收集全部树（原景树 + 克隆树），含缩放后真实树冠水平外扩半径 ---------------------
+function collectAllTrees() {
+  const trees = [];
+  for (const t of CONFIG.trees) {
+    const rec = entries.get(t.id);
+    if (!rec) continue;
+    const size = new THREE.Box3().setFromObject(rec.group).getSize(new THREE.Vector3());
+    trees.push({ label: t.id, obj: rec.group, isClone: false, fixed: !!t.fixed, canopyR: Math.max(size.x, size.z) / 2 });
+  }
+  for (const nt of newTrees) {
+    const size = new THREE.Box3().setFromObject(nt.obj).getSize(new THREE.Vector3());
+    trees.push({ label: nt.label, obj: nt.obj, isClone: true, fixed: false, canopyR: Math.max(size.x, size.z) / 2 });
+  }
+  return trees;
+}
+
+// ---- 清跨季树：每季限 θ_mid ± 36° 安全域，越域树挪回本季（挤则删克隆树） ------------
+function sweepCrossSeasonTrees() {
+  const trees = collectAllTrees();
+  let moved = 0;
+  let removed = 0;
+  for (const t of trees) {
+    if (!t.obj.parent || t.fixed) continue;                // 手动锚定：不跨季挪移
+    const season = treeSeasonOf(t.label);
+    if (!season) continue;
+    const az = Math.atan2(t.obj.position.z, t.obj.position.x) * 180 / Math.PI;
+    if (azSectorDist(az, season) <= SEASON_ZONE_HALF_DEG) continue;
+    if (relocateTree(t, trees)) moved++;
+    else if (t.isClone) { removeCloneTree(t, trees); removed++; }
+    else console.warn('[trees] 原景树跨季安全域且挪移失败（保持原位）:', t.label);
+  }
+  if (moved || removed) {
+    console.info(`[trees] 跨季归位完成：挪移 ${moved} 棵，移除克隆 ${removed} 棵`);
+  }
+  return { moved, removed };
+}
+
+function resolveTreeOverlaps() {
+  if (!stonePlacements.length && !newTrees.length) return;
+  const trees = collectAllTrees();
+  const alive = (t) => !!t.obj.parent;
+  const trunkR = (t) => Math.max(0.15, t.canopyR * 0.18);
+  let moves = 0;
+  let removed = 0;
+  // ⓪ 树 vs 站点真实 Box3（XZ 相交，圆测速判会漏角-角穿插）：
+  //   侵入放大站点（如 04 左下屋檐/墙角、偏棚）的树挪开，克隆挪不开才删除
+  const stationBoxes = stationRoots
+    .map((r) => new THREE.Box3().setFromObject(r))
+    .filter((b) => isFinite(b.min.x));
+  const hitStation = (t) => {
+    const b = new THREE.Box3().setFromObject(t.obj);
+    return stationBoxes.some((s) =>
+      b.min.x < s.max.x && b.max.x > s.min.x && b.min.z < s.max.z && b.max.z > s.min.z);
+  };
+  let sGuard = 10;
+  let sChanged = true;
+  while (sChanged && sGuard-- > 0) {
+    sChanged = false;
+    for (const t of trees) {
+      if (!alive(t) || t.fixed || !hitStation(t)) continue;
+      if (relocateTree(t, trees)) { moves++; sChanged = true; }
+      else if (t.isClone) { removeCloneTree(t, trees); removed++; sChanged = true; }
+      else console.warn('[trees] 原景树侵入站点 Box3 且挪移失败（保持原位）:', t.label);
+    }
+  }
+  // ① 树 vs 石板：压住/贴着石板路的树挪离中轴（春樱/夏棕榈/秋红橙/冬松内圈均在排查内）
+  for (const t of trees) {
+    if (!alive(t) || t.fixed) continue;
+    const hit = stonePlacements.some((s) =>
+      Math.hypot(t.obj.position.x - s.x, t.obj.position.z - s.z) < s.r + trunkR(t) + 0.45);
+    if (!hit) continue;
+    if (relocateTree(t, trees)) moves++;
+    else if (t.isClone) { removeCloneTree(t, trees); removed++; }
+  }
+  // ② 树 vs 树：两两中心距 >= canopyR_A + canopyR_B + 0.35（如夏秋交界外圈穿模）
+  let guard = 60;
+  let changed = true;
+  while (changed && guard-- > 0) {
+    changed = false;
+    for (let i = 0; i < trees.length && !changed; i++) {
+      if (!alive(trees[i]) || trees[i].fixed) continue;
+      for (let j = i + 1; j < trees.length; j++) {
+        if (!alive(trees[j]) || trees[j].fixed) continue;
+        const a = trees[i];
+        const b = trees[j];
+        const need = a.canopyR + b.canopyR + 0.35;
+        if (Math.hypot(a.obj.position.x - b.obj.position.x, a.obj.position.z - b.obj.position.z) >= need) continue;
+        // 克隆树优先挪；同原景树挪树冠小的一棵；都挪不开才移除克隆树
+        const mover = a.isClone !== b.isClone ? (a.isClone ? a : b) : (a.canopyR <= b.canopyR ? a : b);
+        const keeper = mover === a ? b : a;
+        if (relocateTree(mover, trees)) moves++;
+        else if (mover.isClone) { removeCloneTree(mover, trees); removed++; }
+        else if (relocateTree(keeper, trees)) moves++;
+        else if (keeper.isClone) { removeCloneTree(keeper, trees); removed++; }
+        else console.warn('[trees] 两棵原景树无法错开且无克隆树可移除:', a.label, b.label);
+        changed = true;
+        break;
+      }
+    }
+  }
+  console.info(`[trees] 重合排查完成：挪移 ${moves} 棵，移除克隆 ${removed} 棵，在场树 ${trees.filter(alive).length} 棵`);
+}
+
+// ---- 火车头小烟团（轻量对象池）：世界坐标锁定，轨后拖尾上升淡出 ---------------------
+const smoke = { pool: [], cursor: 0, timer: 0 };
+function setupSmoke() {
+  const cfg = CONFIG.train.smoke;
+  if (!cfg?.enabled) return;
+  const geo = new THREE.SphereGeometry(0.11, 8, 6);
+  for (let i = 0; i < cfg.count; i++) {
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: '#FFFFFF', transparent: true, opacity: 0, depthWrite: false,
+    }));
+    m.castShadow = false;
+    m.visible = false;
+    m.raycast = () => {};                                    // 不参与任何点击射线
+    scene.add(m);
+    smoke.pool.push({ mesh: m, age: 0, life: 0, active: false, driftX: 0, driftZ: 0 });
+  }
+}
+function smokeUpdate(dt) {
+  const cfg = CONFIG.train.smoke;
+  if (!cfg?.enabled || !smoke.pool.length) return;
+  smoke.timer -= dt;
+  if (smoke.timer <= 0) {
+    smoke.timer = cfg.interval * (0.85 + Math.random() * 0.3);
+    const rec = entries.get('train_loco');
+    if (rec) {
+      // 发射口：loco_chimney 子网格顶面中心 + 配置偏移；真模型替换后回退整组 Box3 顶面
+      let p = null;
+      const ch = rec.group.getObjectByName('loco_chimney');
+      if (ch) {
+        const b = new THREE.Box3().setFromObject(ch);
+        p = new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
+      } else {
+        const b = new THREE.Box3().setFromObject(rec.group);
+        p = new THREE.Vector3((b.min.x + b.max.x) / 2, b.max.y, (b.min.z + b.max.z) / 2);
+      }
+      const puff = smoke.pool[smoke.cursor++ % smoke.pool.length];
+      puff.active = true;
+      puff.age = 0;
+      puff.life = cfg.lifeMin + Math.random() * (cfg.lifeMax - cfg.lifeMin);
+      puff.driftX = (Math.random() - 0.5) * cfg.drift * 2;
+      puff.driftZ = (Math.random() - 0.5) * cfg.drift * 2;
+      puff.mesh.position.copy(p).add(new THREE.Vector3().fromArray(cfg.offset));
+      puff.mesh.visible = true;
+    }
+  }
+  for (const puff of smoke.pool) {
+    if (!puff.active) continue;
+    puff.age += dt;
+    const k = puff.age / puff.life;
+    if (k >= 1) {
+      puff.active = false;
+      puff.mesh.visible = false;
+      puff.mesh.material.opacity = 0;
+      continue;
+    }
+    puff.mesh.scale.setScalar(cfg.sizeMin + (cfg.sizeMax - cfg.sizeMin) * k);
+    puff.mesh.position.y += cfg.rise * dt;
+    puff.mesh.position.x += puff.driftX * dt;
+    puff.mesh.position.z += puff.driftZ * dt;
+    puff.mesh.material.opacity = cfg.opacity * (k < 0.15 ? k / 0.15 : 1 - (k - 0.15) / 0.85);
+  }
+}
+
+// ---- 最终空间自检：所有地面物体水平包络必须落在底盘顶面内（撒点由构造保证 R*0.84 界内） --
+const movedTrees = [];
+function auditIslandBounds() {
+  const R = CONFIG.island.radius;
+  let maxOuter = 0;
+  let worst = '';
+  const check = (label, obj) => {
+    if (!obj) return 0;
+    const m = boxOuterR(new THREE.Box3().setFromObject(obj));
+    if (m > maxOuter) { maxOuter = m; worst = label; }
+    return m;
+  };
+  stationRoots.forEach((r, i) => check(`station_${CONFIG.stations[i].id}`, r));
+  for (const t of CONFIG.trees) check(`tree_${t.id}`, entries.get(t.id)?.group);
+  newTrees.forEach((t) => check(t.label, t.obj));
+  check('track', trackGroup);
+  check('stone_paths', scene.getObjectByName('stone_paths'));
+  check('basewall', islandBaseWall);
+  const ok = maxOuter <= R;
+  console.info(`[audit] 底盘半径 R=${R.toFixed(2)}｜最靠边=${worst} outer=${maxOuter.toFixed(2)}｜剩余安全距=${(R - maxOuter).toFixed(2)}｜${ok ? '全部在界内 ✓' : '存在越界，自动内收'}`);
+  if (!ok) {
+    for (const t of CONFIG.trees) {
+      const rec = entries.get(t.id);
+      if (rec && boxOuterR(new THREE.Box3().setFromObject(rec.group)) > R && keepTreeInside(rec)) {
+        movedTrees.push(t.id);
+      }
+    }
+    newTrees.forEach((t) => {
+      const b = new THREE.Box3().setFromObject(t.obj);
+      if (boxOuterR(b) <= R) return;
+      const size = b.getSize(new THREE.Vector3());
+      const canopyR = Math.max(size.x, size.z) / 2;
+      const p = t.obj.position;
+      const d = Math.hypot(p.x, p.z) || 1;
+      const target = Math.max(1.5, R - 0.45 - canopyR);
+      p.x *= target / d;
+      p.z *= target / d;
+      console.info(`[audit] 克隆树内收 ${t.label}`);
+    });
+  }
 }
 
 // ============================================================================
@@ -475,19 +1189,254 @@ function renderWorks(st, works) {
   });
 }
 
+// ---- 全屏居中灯箱：同时支持海报(<img>)与逐帧动画(<video>) ----------------------------
+// 打开列表中多项显示 ‹/› 与方向键循环（切走立即停播上一段）；Esc/×/点遮罩仅关灯箱，
+// 关闭即 pause + currentTime=0 + 移除 src，声音立刻停止；拦截点击/滚轮/拖拽冒泡
+let lightbox = null;
+function ensureLightbox() {
+  if (lightbox) return lightbox;
+  const box = document.createElement('div');
+  box.id = 'lightbox';
+  box.setAttribute('aria-hidden', 'true');
+  const stage = document.createElement('div');
+  stage.className = 'lb-stage';
+  const cap = document.createElement('div');
+  cap.className = 'lb-caption';
+  const btn = (cls, label) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.setAttribute('aria-label', label);
+    return b;
+  };
+  const bClose = btn('lb-close', '×');
+  const bPrev = btn('lb-prev', '‹');
+  const bNext = btn('lb-next', '›');
+  box.append(stage, cap, bClose, bPrev, bNext);
+  document.body.appendChild(box);
+  const state = { list: [], idx: 0 };
+  let vid = null;
+  const clearVideo = () => {
+    if (!vid) return;
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.load();
+    vid.remove();
+    vid = null;
+  };
+  const show = () => {
+    const it = state.list[state.idx];
+    if (!it) return;
+    clearVideo();
+    stage.innerHTML = '';
+    if (it.type === 'video') {
+      vid = document.createElement('video');
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.autoplay = true;
+      if (it.poster) vid.poster = it.poster;
+      vid.src = it.src;
+      stage.appendChild(vid);
+    } else {
+      const img = document.createElement('img');
+      img.src = it.src;
+      img.alt = it.title || '';
+      stage.appendChild(img);
+    }
+    cap.textContent = [it.title, it.sub].filter(Boolean).join(' · ');
+    const multi = state.list.length > 1;
+    bPrev.style.display = multi ? '' : 'none';
+    bNext.style.display = multi ? '' : 'none';
+    box.classList.add('open');
+    box.setAttribute('aria-hidden', 'false');
+  };
+  const close = () => {
+    clearVideo();
+    stage.innerHTML = '';
+    box.classList.remove('open');
+    box.setAttribute('aria-hidden', 'true');
+  };
+  const step = (d) => { state.idx = (state.idx + d + state.list.length) % state.list.length; show(); };
+  bClose.addEventListener('click', close);
+  bPrev.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+  bNext.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+  box.addEventListener('click', (e) => { if (e.target === box || e.target === stage) close(); });
+  ['pointerdown', 'wheel', 'touchmove'].forEach((ev) =>
+    box.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+  window.addEventListener('keydown', (e) => {
+    if (!box.classList.contains('open')) return;
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  });
+  lightbox = { open(list, idx) { state.list = list; state.idx = idx; show(); } };
+  return lightbox;
+}
+
+// ---- 04 冬站一屏三段排版：两段海报 + 逐帧动画封面，全部按素材真实比例计算帧尺寸 ----------
+// H = min(H_max, (W - (n-1)·gap) / Σr_i)，卡片 width = H·r_i（零裁切、零留白、不变形）；
+// 图片 onload / 预览视频 loadedmetadata / ResizeObserver 触发重算
+let worksRO = null;
+let fitRaf = 0;
+function fitPosterRows(scope) {
+  cancelAnimationFrame(fitRaf);
+  fitRaf = requestAnimationFrame(() => {
+    scope.querySelectorAll('.ps-sec').forEach((sec) => {
+      const row = sec.querySelector('.ps-row');
+      const head = sec.querySelector('.ps-head');
+      if (!row || !head) return;
+      const cards = [...row.children];
+      if (!cards.length) return;
+      const W = row.clientWidth;
+      const Hmax = sec.clientHeight - head.offsetHeight - 8;
+      if (Hmax < 60) return;                       // 回退滚动档：保持既有尺寸
+      const gap = parseFloat(getComputedStyle(row).columnGap || getComputedStyle(row).gap) || 12;
+      const rs = cards.map((c) => parseFloat(c.dataset.r) || 0.75);
+      const sum = rs.reduce((a, b) => a + b, 0);
+      const H = Math.min(Hmax, (W - (cards.length - 1) * gap) / sum);
+      cards.forEach((c, i) => {
+        c.style.width = `${(H * rs[i]).toFixed(1)}px`;
+        c.style.height = `${H.toFixed(1)}px`;
+      });
+    });
+  });
+}
+function renderSeries(st, series) {
+  const worksEl = document.getElementById('panel-works');
+  worksEl.innerHTML = '';
+  worksEl.classList.toggle('portrait', !!st.portrait);
+  const flat = [];          // 海报灯箱列表
+  const animList = [];      // 动画灯箱列表
+  const mkSec = (titleText) => {
+    const sec = document.createElement('div');
+    sec.className = 'ps-sec';
+    const head = document.createElement('div');
+    head.className = 'ps-head';
+    const t = document.createElement('span');
+    t.className = 'ps-title';
+    t.textContent = titleText;
+    const line = document.createElement('span');
+    line.className = 'ps-line';
+    head.append(t, line);
+    const row = document.createElement('div');
+    row.className = 'ps-row';
+    sec.append(head, row);
+    return { sec, row };
+  };
+  const mkPosterCard = (w) => {
+    const card = document.createElement('div');
+    card.className = 'ps-card';
+    card.dataset.r = '0.75';
+    const img = document.createElement('img');
+    img.alt = w.title || '';
+    img.src = workImageSrc(w, st);
+    img.onerror = () => { img.onerror = null; img.src = workImageSrc({ ...w, image: '' }, st); };
+    img.addEventListener('load', () => {
+      if (img.naturalWidth) { card.dataset.r = (img.naturalWidth / img.naturalHeight).toFixed(4); fitPosterRows(worksEl); }
+    });
+    card.appendChild(img);
+    const entry = { type: 'img', src: img.src, title: w.title || '', sub: '' };
+    flat.push(entry);
+    if (w.title) {
+      const cap = document.createElement('span');
+      cap.className = 'ps-cap';
+      cap.textContent = w.title;
+      card.appendChild(cap);
+    }
+    card.addEventListener('click', () => ensureLightbox().open(flat, flat.indexOf(entry)));
+    return card;
+  };
+  const mkAnimCard = (a) => {
+    const card = document.createElement('div');
+    card.className = 'ps-card ps-anim';
+    card.dataset.r = '1.7778';                     // 16:9 兜底，真实比例随元数据更新
+    const lower = (a.media || '').split('?')[0].split('#')[0].toLowerCase();
+    if (a.poster) {
+      const img = document.createElement('img');
+      img.alt = a.title || '';
+      img.src = a.poster;
+      img.addEventListener('load', () => {
+        if (img.naturalWidth) { card.dataset.r = (img.naturalWidth / img.naturalHeight).toFixed(4); fitPosterRows(worksEl); }
+      });
+      card.appendChild(img);
+    } else if (/\.(mp4|webm|mov|m4v)$/.test(lower)) {
+      // 侧栏禁播：静音首帧静态预览
+      const v = document.createElement('video');
+      v.className = 'pv';
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = 'metadata';
+      v.src = a.media;
+      v.addEventListener('loadedmetadata', () => {
+        if (v.videoWidth) { card.dataset.r = (v.videoWidth / v.videoHeight).toFixed(4); fitPosterRows(worksEl); }
+      });
+      card.appendChild(v);
+    } else if (/\.(gif|webp|png|jpe?g)$/.test(lower)) {
+      const img = document.createElement('img');
+      img.alt = a.title || '';
+      img.src = a.media;
+      card.appendChild(img);
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'ps-empty';
+      card.appendChild(ph);
+    }
+    const grad = document.createElement('div');
+    grad.className = 'ps-grad';
+    const play = document.createElement('div');
+    play.className = 'ps-play';
+    play.appendChild(document.createElement('span'));
+    card.append(grad, play);
+    const cap = document.createElement('span');
+    cap.className = 'ps-cap';
+    cap.textContent = [a.title, a.desc].filter(Boolean).join(' · ');
+    card.appendChild(cap);
+    const entry = { type: /\.(mp4|webm|mov|m4v)$/.test(lower) ? 'video' : 'img', src: a.media, poster: a.poster || '', title: a.title || '', sub: [a.desc, a.meta].filter(Boolean).join(' · ') };
+    animList.push(entry);
+    card.addEventListener('click', () => ensureLightbox().open(animList, animList.indexOf(entry)));
+    return card;
+  };
+  // 两段海报
+  series.forEach((sr) => {
+    const { sec, row } = mkSec(sr.title || '');
+    (sr.items || []).forEach((w) => row.appendChild(mkPosterCard(w)));
+    worksEl.appendChild(sec);
+  });
+  // 逐帧动画封面段（仅封面入口，点击进灯箱播放）
+  const anims = st.animations || [];
+  if (anims.length) {
+    const a0 = anims[0];
+    const { sec, row } = mkSec(`Frame-by-Frame${a0.meta ? ` · ${a0.meta}` : ''}`);
+    anims.forEach((a) => row.appendChild(mkAnimCard(a)));
+    worksEl.appendChild(sec);
+  }
+  // 比例自适应：ResizeObserver + 首帧重算
+  if (worksRO) worksRO.disconnect();
+  worksRO = new ResizeObserver(() => fitPosterRows(worksEl));
+  worksRO.observe(worksEl);
+  fitPosterRows(worksEl);
+}
+
 function showPanel(i) {
   const st = CONFIG.stations[i];
   panel.style.setProperty('--theme', st.themeColor || '#D98E6C');
+  panel.classList.toggle('single', !!st.singleScreen);      // 04 一屏零滚动排版
   document.getElementById('panel-no').textContent = st.id;
-  document.getElementById('panel-season').textContent = `${st.seasonLabel} · ${st.nameEn}`;
+  document.getElementById('panel-season').textContent = `${st.seasonLabelEn || st.seasonLabel} · ${st.nameEn}`;
   document.getElementById('panel-title').textContent = st.name;
-  document.getElementById('panel-en').textContent = st.nameEn;
+  const enEl = document.getElementById('panel-en');
+  enEl.textContent = st.nameEn;
+  enEl.style.display = (st.nameEn && st.nameEn !== st.name) ? '' : 'none';   // 全英站去重复副标题行
   document.getElementById('panel-intro').textContent = st.intro;
 
   // 双 Tab（01 春 · 教育科技：Web 系统 / Python · Streamlit）
   const tabsEl = document.getElementById('panel-tabs');
   tabsEl.innerHTML = '';
-  if (st.tabs && st.tabs.length) {
+  if (st.series && st.series.length) {
+    // 04 冬站：三段一屏（两段海报 + 逐帧动画封面），点开进灯箱
+    tabsEl.style.display = 'none';
+    renderSeries(st, st.series);
+  } else if (st.tabs && st.tabs.length) {
     tabsEl.style.display = 'flex';
     const activate = (ti) => {
       tabsEl.querySelectorAll('button').forEach((b, bi) => b.classList.toggle('active', bi === ti));
@@ -513,6 +1462,7 @@ function showPanel(i) {
 }
 
 function hidePanel() {
+  panel.querySelectorAll('video').forEach((v) => { v.pause(); });   // 关面板自动暂停视频
   panel.classList.remove('open');
   panel.setAttribute('aria-hidden', 'true');
   document.body.classList.remove('panel-open');
@@ -553,6 +1503,7 @@ function buildUI() {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (resumeModal.isOpen()) return;      // 弹窗自行处理 Esc，不触发返回全景
+      if (document.getElementById('lightbox')?.classList.contains('open')) return;   // 灯箱自行处理，不关侧栏
       backToOverview();
     }
   });
@@ -1071,6 +2022,7 @@ function animate() {
     trainProxy.t = trainT;
   }
   updateTrain();
+  smokeUpdate(dt);                                         // 车头烟囱烟团对象池
 
   if (state === 'overview' && orbit.enabled) orbit.update();
   else camera.lookAt(orbit.target);   // 行进/到站期间镜头始终注视目标点
@@ -1125,6 +2077,11 @@ window.addEventListener('resize', () => {
     if (entryId === 'station_summer') {
       crownMesh = scene.getObjectByName('bigtree_crown') || crownMesh;
     }
+    // 真模型替换改变站点 Box3：按真实顶点外缘复测 01/02/04 放大倍率（只降不升，必收敛）
+    const si = CONFIG.stations.findIndex((s) => (s.scaleBoost || s.models[0].innerBoost) && s.models.some((m) => m.id === entryId));
+    if (si >= 0) enlargeStation(si);
+    // 真模型替换可能改变站点 Box3：复测空间越界（树自动内收并记录）
+    auditIslandBounds();
   });
   await buildWorld();
   pondMesh = scene.getObjectByName('pond') || null;
@@ -1132,9 +2089,14 @@ window.addEventListener('resize', () => {
   pondCtl = await setupPondInteraction();
   ripples = [];
   scene.traverse((o) => { if (o.name === 'pond_ripple') ripples.push(o); });
+  buildStonePaths();                                       // 四向石板小路（仅轨道内圈：池塘外缘 → 内轨前）
+  sweepCrossSeasonTrees();                                 // 清跨季树：θ_mid ± 36° 安全域归位（挤则删克隆树）
+  resolveTreeOverlaps();                                   // 全局重合排查（树vs石板 / 树vs树，挪移或移除克隆树）
+  setupSmoke();                                            // 车头烟团对象池
   buildUI();
   prewarmPlaceholders();
   setupDebug();
+  auditIslandBounds();                                     // 最终空间自检（越界自动内收并记录）
   applySeason('overview', 0.1);
   animate();
   window.__SCENE_READY__ = true;

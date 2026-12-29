@@ -70,6 +70,12 @@ export const fountainWaterRegistry = [];
 function attachFountainWater(outer, entry) {
   const fw = entry.fountainWater;
   const host = outer.userData.inner || outer;
+  // 重载（站点放大/renormalize）会重建 outer：先摘除旧水体组并替换旧注册项，
+  // 避免 fountainWaterRegistry 累积死引用、每帧重复驱动
+  const oldGroup = host.getObjectByName('fountainWaterGroup');
+  if (oldGroup) host.remove(oldGroup);
+  const gi = fountainWaterRegistry.findIndex((r) => r.host === host);
+  if (gi >= 0) fountainWaterRegistry.splice(gi, 1);
   const box = new THREE.Box3().setFromObject(outer);
   const size = box.getSize(new THREE.Vector3());
   const H = size.y;
@@ -212,14 +218,16 @@ function attachFountainWater(outer, entry) {
     };
   }
   host.add(g);
-  fountainWaterRegistry.push({
+  const reg = {
+    host,
     update(dt, t) {
       const sp = fw.speed || 1;
       jet.scale.y = 1 + Math.sin(t * 6 * sp) * 0.1;
       discs.forEach((d, i) => { d.material.opacity = fw.opacity + Math.sin(t * 2.2 * sp + i * 1.3) * 0.045; });
       if (dropletUpdate) dropletUpdate(dt, sp);
     },
-  });
+  };
+  fountainWaterRegistry.push(reg);
 }
 
 // ============================================================================
@@ -545,15 +553,19 @@ const PLACEHOLDERS = {
 
   // ---- 02 夏 · 茂盛大树（#9AD375 明暗绿阶，直接立在草坪上） ----------------------
   big_tree(g, entry) {
-    // 小草坪丘
+    // 小草坪丘（草垫保持当前尺寸：不进入 innerBoost 组）
     g.add(mesh(new THREE.CylinderGeometry(1.6, 1.75, 0.16, 36), std('#A9D68A'), { y: 0.08, name: 'mound' }));
+    // 绿树簇（树干 + 树冠）独立 inner 组：innerBoost 只放大树簇，绕地面原点缩放 → 树干底部始终贴地
+    const inner = new THREE.Group();
+    inner.name = 'bigtree_inner';
+    g.add(inner);
     // 连续微弯树干（一整根渐细圆柱，无任何接缝）
     const trunk = mesh(
       new THREE.CylinderGeometry(0.1, 0.2, Math.hypot(0.2, 1.8), 12),
       std('#8A6742'),
       { x: 0.1, y: 1.0, rz: Math.atan2(0.2, 1.8), name: 'trunk' },
     );
-    g.add(trunk);
+    inner.add(trunk);
     // 多层次饱满树冠（明暗绿阶）
     const crown = new THREE.Group();
     crown.name = 'bigtree_crown';
@@ -573,20 +585,23 @@ const PLACEHOLDERS = {
       b.castShadow = b.receiveShadow = true;
       crown.add(b);
     });
-    g.add(crown);
-    // 小木凳：树荫里、草垫平顶上的位置（贴 mound 顶 y=0.16），朝向与参考截图一致
+    inner.add(crown);
+    // 小木凳：组原点设在草垫顶接触点（y=0.16），缩放绕接触点 → 放大后仍稳稳贴地不悬空
     const bench = new THREE.Group();
-    bench.position.set(0.3, 0, 1.0);
+    bench.name = 'bigtree_bench';
+    bench.position.set(0.3, 0.16, 1.0);
     bench.rotation.y = -0.4;
-    bench.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { y: 0.32, name: 'bench' }));
+    bench.add(mesh(RB(0.7, 0.06, 0.28, 0.02), std(PALETTE.wood), { y: 0.16, name: 'bench' }));
     [-0.28, 0.28].forEach((lx) => {
-      bench.add(mesh(RB(0.05, 0.14, 0.24, 0.01), std(PALETTE.woodDark), { x: lx, y: 0.23 }));
+      bench.add(mesh(RB(0.05, 0.14, 0.24, 0.01), std(PALETTE.woodDark), { x: lx, y: 0.07 }));
     });
     g.add(bench);
     // 真模型异步替换树干 + 树冠（草垫 / 木凳保留；加载失败保留代码树）
+    // bodyHeight 预乘 innerBoost：inner 组绕地面原点均匀缩放，树簇高度随 boost 精确等比
     g.updateMatrixWorld(true);
     const bodyBox = new THREE.Box3().setFromObject(crown).expandByObject(trunk);
-    swapTreeBody(g, entry.treeBodyUrl, [trunk, crown], bodyBox.getSize(new THREE.Vector3()).y, entry);
+    swapTreeBody(g, entry.treeBodyUrl, [trunk, crown],
+      bodyBox.getSize(new THREE.Vector3()).y * (entry.innerBoost ?? 1), entry);
   },
 
   // ---- 03 秋 · 丰收的农田（梯田麦浪 + 栅栏南瓜干草卷） ---------------------------
@@ -1035,7 +1050,7 @@ function swapTreeBody(hostGroup, url, removeTargets, bodyHeight, entry, opts = {
     }
     if (!trunkFound) groundBox.setFromObject(tree);
     tree.position.y -= groundBox.min.y;     // 树干底部贴地
-    hostGroup.remove(...removeTargets);
+    removeTargets.forEach((t) => { if (t.parent) t.parent.remove(t); });   // 目标可能在子组（bigtree_inner）里
     hostGroup.add(tree);
     registerShadowsAndGlow(tree);
     if (entry.leafFix) fixSummerTreeMaterials(tree);
@@ -1079,6 +1094,16 @@ function normalizeInto(entry, inner) {
   return outer;
 }
 
+// ---- 站点内组放大：fountain_inner（喷泉整组：石体+全部动态水）或 bigtree_inner（绿树簇） --
+// 绕地面原点缩放；长椅 bigtree_bench 绕草垫顶接触点缩放。均在 normalizeInto 之后调用，
+// 外圈地盘/草垫尺寸已由 targetHeight 锁定不变
+function applyInnerBoost(outer, boost) {
+  const inner = outer.getObjectByName('fountain_inner') || outer.getObjectByName('bigtree_inner');
+  if (inner) inner.scale.setScalar(boost);
+  const bench = outer.getObjectByName('bigtree_bench');
+  if (bench) bench.scale.setScalar(boost);
+}
+
 // ============================================================================
 // 统一入口：加载 .glb（失败降级占位），返回外层 Group
 // ============================================================================
@@ -1097,7 +1122,16 @@ export async function loadEntry(entry) {
   registerShadowsAndGlow(inner);
   if (entry.materialRepair) repairAutumnField(inner);
   const outer = normalizeInto(entry, inner);
+  // 喷泉 innerBoost：fountain_inner 组包裹石体模型（动态水随后也挂到该模型组内），
+  // 整体绕地面原点放大 → 石体与全部水柱/水滴严格同步缩放
+  if (entry.innerBoost && entry.fountainWater?.enabled) {
+    const fwrap = new THREE.Group();
+    fwrap.name = 'fountain_inner';
+    outer.add(fwrap);
+    fwrap.add(inner);        // reparent（normalizeInto 已挂 outer 下）
+  }
   if (entry.fountainWater && entry.fountainWater.enabled) attachFountainWater(outer, entry);
+  if (entry.innerBoost) applyInnerBoost(outer, entry.innerBoost);
   return outer;
 }
 
