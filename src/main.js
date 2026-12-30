@@ -1157,24 +1157,57 @@ function prewarmPlaceholders() {
   const jobs = [];
   CONFIG.stations.forEach((st) => {
     const lists = st.tabs ? st.tabs.map((t) => t.works) : [st.works];
-    lists.flat().forEach((w) => { if (!w.image) jobs.push(() => workImageSrc(w, st)); });
+    lists.flat().forEach((w) => { if (!w.image && !Array.isArray(w.images)) jobs.push(() => workImageSrc(w, st)); });
   });
   const step = () => { const j = jobs.shift(); if (j) { j(); setTimeout(step, 0); } };
   if (window.requestIdleCallback) requestIdleCallback(step, { timeout: 3000 });
   else setTimeout(step, 500);
 }
 
-function renderWorks(st, works) {
-  const worksEl = document.getElementById('panel-works');
-  worksEl.innerHTML = '';
-  worksEl.classList.toggle('portrait', !!st.portrait);
-  works.forEach((w) => {
-    const card = document.createElement('div');
-    card.className = 'work-card';
+// 侧栏卡片封面：images[] 格式（01 春 · 全英文站）优先取 images[0]，
+// 为空或加载失败时降级为与主题色匹配的英文斜纹占位块（零中文）
+function makeCover(w, st) {
+  const box = document.createElement('div');
+  box.className = 'wc-cover';
+  if (Array.isArray(w.images)) {
+    if (w.images.length) {
+      const img = document.createElement('img');
+      img.alt = w.title;
+      img.src = w.images[0];
+      // 封面框底色取截图边缘实测主色（config coverBg），比例差自然融入画面
+      if (w.coverBg) img.style.background = w.coverBg;
+      img.addEventListener('error', () => {
+        const ph = document.createElement('div');
+        ph.className = 'wc-empty';
+        ph.textContent = 'Screenshot pending';
+        img.replaceWith(ph);
+      }, { once: true });
+      box.appendChild(img);
+    } else {
+      const ph = document.createElement('div');
+      ph.className = 'wc-empty';
+      ph.textContent = 'Screenshot pending';
+      box.appendChild(ph);
+    }
+  } else {
     const img = document.createElement('img');
     img.alt = w.title;
     img.src = workImageSrc(w, st);
     img.onerror = () => { img.onerror = null; img.src = workImageSrc({ ...w, image: '' }, st); };
+    box.appendChild(img);
+  }
+  return box;
+}
+
+function renderWorks(st, works, tabLabel) {
+  const worksEl = document.getElementById('panel-works');
+  worksEl.innerHTML = '';
+  worksEl.classList.toggle('portrait', !!st.portrait);
+  worksEl.classList.toggle('flat4', !!st.flatGrid);   // 01 春站：2×2 一屏平铺
+  works.forEach((w) => {
+    const card = document.createElement('div');
+    card.className = 'work-card';
+    const cover = makeCover(w, st);
     const body = document.createElement('div');
     body.className = 'wc-body';
     const title = document.createElement('div');
@@ -1182,9 +1215,18 @@ function renderWorks(st, works) {
     title.textContent = w.title;
     const desc = document.createElement('div');
     desc.className = 'wc-desc';
-    desc.textContent = w.desc;
+    desc.textContent = w.shortDesc || w.desc;         // 短简介完整显示，零截断
     body.append(title, desc);
-    card.append(img, body);
+    // 01 春 · 全英文站：带外链的作品卡显示英文角标，点击整卡打开居中详情弹窗
+    if (w.link) {
+      const badge = document.createElement('span');
+      badge.className = 'wc-badge';
+      badge.textContent = 'Details ›';
+      body.appendChild(badge);
+      card.classList.add('clickable');
+      card.addEventListener('click', () => ensureWorkModal().open(w, w.category || tabLabel || '', st));
+    }
+    card.append(cover, body);
     worksEl.appendChild(card);
   });
 }
@@ -1271,6 +1313,120 @@ function ensureLightbox() {
   });
   lightbox = { open(list, idx) { state.list = list; state.idx = idx; show(); } };
   return lightbox;
+}
+
+// ---- 01 春 · 全英文站：居中作品详情弹窗（左文右图，挂载 body 顶层） ----------------------
+// 遮罩毛玻璃 + 双栏网格；images > 1 时提供 ‹/› 切换；× / 点空白遮罩 / Esc 仅关闭弹窗，
+// 不触发返回全景（buildUI 的 Esc 分支有 isOpen 守卫）；拦截点击/滚轮/拖拽冒泡
+let workModal = null;
+function ensureWorkModal() {
+  if (workModal) return workModal;
+  const box = document.createElement('div');
+  box.id = 'work-modal';
+  box.setAttribute('aria-hidden', 'true');
+  const dlg = document.createElement('div');
+  dlg.className = 'wm-dialog';
+  const left = document.createElement('div');
+  left.className = 'wm-left';
+  const cat = document.createElement('span');
+  cat.className = 'wm-cat';
+  const h3 = document.createElement('h3');
+  h3.className = 'wm-title';
+  const desc = document.createElement('p');
+  desc.className = 'wm-desc';
+  const link = document.createElement('a');
+  link.className = 'wm-link';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  left.append(cat, h3, desc, link);
+  const right = document.createElement('div');
+  right.className = 'wm-right';
+  const shot = document.createElement('div');
+  shot.className = 'wm-shot';
+  const counter = document.createElement('span');
+  counter.className = 'wm-counter';
+  right.append(shot, counter);
+  const btn = (cls, label) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = label;
+    b.setAttribute('aria-label', label);
+    return b;
+  };
+  const bClose = btn('wm-close', '×');
+  const bPrev = btn('wm-prev', '‹');
+  const bNext = btn('wm-next', '›');
+  dlg.append(left, right, bClose);      // × 挂在窗口内部右上角（dlg 已 position: relative）
+  box.append(dlg, bPrev, bNext);
+  document.body.appendChild(box);
+
+  const state = { work: null, cat: '', idx: 0 };
+  const renderShot = () => {
+    const imgs = Array.isArray(state.work?.images) ? state.work.images : [];
+    shot.innerHTML = '';
+    if (!imgs.length) {
+      const ph = document.createElement('div');
+      ph.className = 'wm-empty';
+      ph.textContent = 'Screenshot preview coming soon';
+      shot.appendChild(ph);
+    } else {
+      const img = document.createElement('img');
+      img.alt = state.work.title;
+      img.src = imgs[state.idx];
+      img.addEventListener('error', () => {
+        const ph = document.createElement('div');
+        ph.className = 'wm-empty';
+        ph.textContent = 'Screenshot preview coming soon';
+        img.replaceWith(ph);
+      }, { once: true });
+      shot.appendChild(img);
+    }
+    const multi = imgs.length > 1;
+    bPrev.style.display = multi ? '' : 'none';
+    bNext.style.display = multi ? '' : 'none';
+    counter.textContent = multi ? `${state.idx + 1} / ${imgs.length}` : '';
+  };
+  const show = () => {
+    const w = state.work;
+    if (!w) return;
+    box.style.setProperty('--theme', state.theme || '#EDB3D0');
+    cat.textContent = state.cat;
+    h3.textContent = w.title;
+    desc.textContent = w.desc || '';
+    link.href = w.link || '#';
+    link.textContent = w.link ? `${w.linkLabel || 'Open'} ↗` : '';
+    link.style.display = w.link ? '' : 'none';
+    renderShot();
+    box.classList.add('open');
+    box.setAttribute('aria-hidden', 'false');
+  };
+  const close = () => {
+    box.classList.remove('open');
+    box.setAttribute('aria-hidden', 'true');
+  };
+  const step = (d) => {
+    const imgs = state.work?.images || [];
+    if (imgs.length < 2) return;
+    state.idx = (state.idx + d + imgs.length) % imgs.length;
+    renderShot();
+  };
+  bClose.addEventListener('click', close);
+  bPrev.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+  bNext.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+  box.addEventListener('click', (e) => { if (e.target === box || e.target === dlg) close(); });
+  ['pointerdown', 'wheel', 'touchmove'].forEach((ev) =>
+    box.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }));
+  window.addEventListener('keydown', (e) => {
+    if (!box.classList.contains('open')) return;
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }   // 仅关弹窗；侧栏 Esc 由 isOpen 守卫拦截
+    else if (e.key === 'ArrowLeft') step(-1);
+    else if (e.key === 'ArrowRight') step(1);
+  });
+  workModal = {
+    open(w, cat, st) { state.work = w; state.cat = cat; state.theme = st?.themeColor; state.idx = 0; show(); },
+    isOpen: () => box.classList.contains('open'),
+  };
+  return workModal;
 }
 
 // ---- 04 冬站一屏三段排版：两段海报 + 逐帧动画封面，全部按素材真实比例计算帧尺寸 ----------
@@ -1421,8 +1577,9 @@ function showPanel(i) {
   const st = CONFIG.stations[i];
   panel.style.setProperty('--theme', st.themeColor || '#D98E6C');
   panel.classList.toggle('single', !!st.singleScreen);      // 04 一屏零滚动排版
+  panel.classList.toggle('flat', !!st.flatGrid);            // 01 春站 2×2 平铺高对比排版
   document.getElementById('panel-no').textContent = st.id;
-  document.getElementById('panel-season').textContent = `${st.seasonLabelEn || st.seasonLabel} · ${st.nameEn}`;
+  document.getElementById('panel-season').textContent = st.capsule || `${st.seasonLabelEn || st.seasonLabel} · ${st.nameEn}`;
   document.getElementById('panel-title').textContent = st.name;
   const enEl = document.getElementById('panel-en');
   enEl.textContent = st.nameEn;
@@ -1440,7 +1597,7 @@ function showPanel(i) {
     tabsEl.style.display = 'flex';
     const activate = (ti) => {
       tabsEl.querySelectorAll('button').forEach((b, bi) => b.classList.toggle('active', bi === ti));
-      renderWorks(st, st.tabs[ti].works);
+      renderWorks(st, st.tabs[ti].works, st.tabs[ti].label);
     };
     st.tabs.forEach((tab, ti) => {
       const b = document.createElement('button');
@@ -1454,6 +1611,19 @@ function showPanel(i) {
     renderWorks(st, st.works);
   }
 
+  // 01 春 · 全英文站：底部 Previous / Next 与 Back 链接整体隐藏（顶部四季导航 + 右上角 × 保留）
+  const isEN = st.id === '01';
+  const btnRow = document.getElementById('btn-prev').parentElement;
+  const actions = btnRow.parentElement;
+  actions.style.display = isEN ? 'none' : '';
+  if (!isEN) {
+    document.getElementById('btn-overview').textContent = '返回全景';
+    document.getElementById('btn-overview').className = 'btn primary';
+    btnRow.style.display = '';
+    document.getElementById('btn-prev').textContent = '← 上一站';
+    document.getElementById('btn-next').textContent = '下一站 →';
+  }
+  document.getElementById('panel-close').title = isEN ? 'Back to Overview (Esc)' : '返回全景 (Esc)';
   document.getElementById('btn-prev').onclick = () => goToStation((i + CONFIG.stations.length - 1) % CONFIG.stations.length);
   document.getElementById('btn-next').onclick = () => goToStation((i + 1) % CONFIG.stations.length);
   panel.classList.add('open');
@@ -1480,7 +1650,7 @@ function buildUI() {
     const no = document.createElement('span');
     no.className = 'no';
     no.textContent = st.id;
-    b.append(dot, no, document.createTextNode(`${st.seasonLabel} · ${st.name}`));
+    b.append(dot, no, document.createTextNode(st.navName || `${st.seasonLabel} · ${st.name}`));
     b.addEventListener('click', () => goToStation(i));
     nav.appendChild(b);
 
@@ -1493,7 +1663,7 @@ function buildUI() {
     const lno = document.createElement('span');
     lno.className = 'no';
     lno.textContent = st.id;
-    lab.append(ldot, lno, document.createTextNode(` | ${st.name}`));
+    lab.append(ldot, lno, document.createTextNode(` | ${st.labelName || st.name}`));
     lab.addEventListener('click', () => goToStation(i));
     labelsLayer.appendChild(lab);
     labelEls.push(lab);
@@ -1504,6 +1674,7 @@ function buildUI() {
     if (e.key === 'Escape') {
       if (resumeModal.isOpen()) return;      // 弹窗自行处理 Esc，不触发返回全景
       if (document.getElementById('lightbox')?.classList.contains('open')) return;   // 灯箱自行处理，不关侧栏
+      if (workModal?.isOpen()) return;       // 01 作品详情弹窗自行处理，不关 01 侧栏
       backToOverview();
     }
   });
@@ -1552,12 +1723,251 @@ const resumeModal = initResumeModal({ orbit, resume: CONFIG.resume });
 const trainGroups = () =>
   CONFIG.train.vehicles.map((v) => entries.get(v.id)?.group).filter(Boolean);
 
+// ============================================================================
+// 列车点击引导：车头灯 + 两节车厢侧窗同步「双闪 + 停顿」，隔次冒 Open CV 气泡
+//   · 材质隔离检查：glowMat 每网格独立材质，另做场景级共用扫描，共用才 clone
+//   · 初始化分别备份各自 color / emissive / emissiveIntensity，恢复不写死底色
+//   · 全程时间轴由 animate 的 dt 驱动（无 setInterval）；hasOpenedCv 仅存内存
+// ============================================================================
+const cvGuide = (() => {
+  const FLASH = { on1: 0.15, off: 0.12, on2: 0.15, rest: 3.6 };
+  const CYCLE = FLASH.on1 + FLASH.off + FLASH.on2 + FLASH.rest;   // ≈4.02s → 隔次气泡 ≈8s
+  const BUBBLE_STAY = 1.9;           // 气泡停留（尾段含 0.2s 淡出）
+  const BUBBLE_FADE = 0.2;
+  const AMBER = new THREE.Color('#FFD166');
+  const targets = [];                // { mesh, mat, orig:{ color, emissive, intensity } }
+  let halo = null;
+  let bubble = null;
+  let armRemaining = Infinity;       // 首次双闪倒计时（由 animate 的 delta 驱动）
+  let started = false;
+  let guideTime = 0;
+  let lastCycle = 0;
+  let bubbleUntil = -1;              // 周期气泡截止（guideT）
+  let hover = false;
+  let hasOpenedCv = false;           // 仅当前会话：首次打开 CV 后永久静默
+  let bubbleOpacity = 0;
+  let haloTex = null;
+  let speedMul = 1;                  // hover 减速系数（平滑过渡）
+  const _e = new THREE.Color();
+  const _c = new THREE.Color();
+  const _v = new THREE.Vector3();
+  const _box = new THREE.Box3();
+
+  // 径向暖黄光晕纹理（车头灯专用）
+  function makeHaloTexture() {
+    if (haloTex) return haloTex;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const ctx = cv.getContext('2d');
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255, 214, 140, 0.85)');
+    g.addColorStop(0.4, 'rgba(255, 209, 102, 0.32)');
+    g.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    haloTex = new THREE.CanvasTexture(cv);
+    return haloTex;
+  }
+
+  // 收集车头灯 + 全部车厢侧窗；材质被列车外网格共用才 clone 隔离
+  function collect() {
+    const NAME_RE = /^(lamp_head|window_car)$/;
+    const trainMeshes = [];
+    const materialsOf = (o) => Array.isArray(o.material) ? o.material : [o.material];
+    trainGroups().forEach((g) => g.traverse((o) => { if (o.isMesh) trainMeshes.push(o); }));
+    const matOwners = new Map();
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      materialsOf(o).forEach((m) => {
+        if (!m) return;
+        if (!matOwners.has(m)) matOwners.set(m, []);
+        matOwners.get(m).push(o);
+      });
+    });
+    let cloned = 0;
+    trainMeshes.forEach((o) => {
+      if (!NAME_RE.test(o.name || '')) return;
+      const mats = materialsOf(o).map((source) => {
+        if (!source) return source;
+        let mat = source;
+        const owners = matOwners.get(source) || [];
+        if (owners.some((x) => !trainMeshes.includes(x))) {
+          mat = source.clone();
+          cloned++;
+          if (!glowRegistry.includes(mat)) glowRegistry.push(mat);
+        }
+        targets.push({
+          mesh: o, mat,
+          orig: {
+            color: mat.color?.clone() || null,
+            emissive: mat.emissive?.clone() || null,
+            intensity: mat.emissiveIntensity,
+          },
+        });
+        return mat;
+      });
+      o.material = Array.isArray(o.material) ? mats : mats[0];
+    });
+    if (cloned) console.info(`[cvGuide] ${cloned} 个闪灯材质与场景共用，已 clone 隔离`);
+
+    // 光晕挂在灯体网格上，跟随 normalizeInto 的内层缩放与移动
+    const lamp = entries.get('train_loco')?.group.getObjectByName('lamp_head');
+    if (lamp) {
+      halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: makeHaloTexture(), color: '#FFD166', transparent: true, opacity: 0,
+        depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending,
+      }));
+      halo.scale.setScalar(0.72);
+      halo.position.set(0, 0, 0.08);            // 放在灯体前方，避免被车头灯网格遮住
+      halo.raycast = () => {};
+      lamp.add(halo);
+    }
+
+    // Open CV 气泡：直接复用池塘气泡样式体系（.pond-bubble），不挡点击
+    bubble = document.createElement('div');
+    bubble.className = 'pond-bubble cv-bubble';
+    bubble.textContent = 'Open CV';
+    bubble.style.display = 'none';
+    bubble.style.visibility = 'hidden';
+    bubble.style.opacity = '0';
+    document.body.appendChild(bubble);
+    console.info(`[cvGuide] 闪灯目标 ${targets.length} 个（lamp_head + window_car）`);
+  }
+
+  // 透明点击盒：略微扩大整列命中区（colorWrite:false 不渲染但可命中射线）
+  function addHitboxes() {
+    trainGroups().forEach((g) => {
+      if (g.getObjectByName('train_hitbox')) return;
+      const b = new THREE.Box3().setFromObject(g);
+      const size = b.getSize(new THREE.Vector3());
+      const c = b.getCenter(new THREE.Vector3());
+      g.worldToLocal(c);
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(size.x * 1.4, size.y * 1.6, size.z * 1.3),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }),
+      );
+      box.name = 'train_hitbox';
+      box.castShadow = box.receiveShadow = false;
+      box.position.copy(c);
+      g.add(box);
+    });
+  }
+
+  // 双闪时序：亮0.15 → 回落0.12 → 亮0.15 → 停顿3.6（其余时间保持各自原底光）
+  function flashLevel(gt) {
+    const c = gt % CYCLE;
+    if (c < FLASH.on1) return 1;
+    if (c < FLASH.on1 + FLASH.off) return 0;
+    if (c < FLASH.on1 + FLASH.off + FLASH.on2) return 1;
+    return 0;
+  }
+
+  function update(dt) {
+    // hover 减速：未开 CV 时更明显（方便追点），开过后仅轻微减速便于重开
+    const mulTarget = !hover ? 1 : (hasOpenedCv ? 0.6 : 0.35);
+    speedMul += (mulTarget - speedMul) * (1 - Math.exp(-dt / 0.15));
+
+    if (!started && Number.isFinite(armRemaining)) {
+      armRemaining = Math.max(0, armRemaining - dt);
+      if (armRemaining === 0) {
+        started = true;
+        bubbleUntil = BUBBLE_STAY;        // 首次双闪同步冒一次 Open CV
+      }
+    }
+    if (started) guideTime += dt;
+    const gt = guideTime;
+    const level = started && !hasOpenedCv ? flashLevel(gt) : 0;
+
+    // 隔次气泡：第 1、3、5… 个双闪结束后浮出（约每 8s 一次）
+    if (started && !hasOpenedCv) {
+      const cycle = Math.floor(gt / CYCLE) + 1;
+      if (cycle !== lastCycle) {
+        lastCycle = cycle;
+        if (cycle % 2 === 1) bubbleUntil = gt + BUBBLE_STAY;
+      }
+    }
+
+    // 灯光在约 90ms 内平滑过渡；提高峰值并完整转为琥珀色，确保短闪也清晰
+    const k = 1 - Math.exp(-dt / 0.03);
+    const hint = (!hasOpenedCv && hover) ? 1.12 : 1;
+    const peak = 6;                      // 浅色背景上也能清楚看见的双闪峰值
+    for (const { mat, orig } of targets) {
+      const tgtI = orig.intensity * (1 + (peak - 1) * level) * hint;
+      mat.emissiveIntensity += (tgtI - mat.emissiveIntensity) * k;
+      if (orig.emissive && mat.emissive) {
+        _e.copy(orig.emissive).lerp(AMBER, level);
+        mat.emissive.lerp(_e, k);
+      }
+      if (orig.color && mat.color) {
+        _c.copy(orig.color).lerp(AMBER, level);
+        mat.color.lerp(_c, k);
+      }
+    }
+    if (halo) {
+      const tgtO = hasOpenedCv ? 0 : Math.min(0.9, 0.88 * level + (hover ? 0.18 : 0));
+      halo.material.opacity += (tgtO - halo.material.opacity) * k;
+    }
+
+    // 气泡显隐与 3D→2D 投影（CV 弹窗 / 灯箱 / 作品弹窗 / 站点详情时自动隐藏）
+    const blocked = resumeModal.isOpen()
+      || !!document.getElementById('lightbox')?.classList.contains('open')
+      || !!(workModal && workModal.isOpen())
+      || document.body.classList.contains('panel-open')
+      || state !== 'overview';
+    const wantBubble = !hasOpenedCv && !blocked && (hover || (started && gt < bubbleUntil));
+    if (!bubble) return;
+    if (wantBubble && bubble.style.display !== 'block') bubble.style.display = 'block';
+    const targetOpacity = wantBubble ? 1 : 0;
+    const opacityStep = dt / BUBBLE_FADE;
+    bubbleOpacity = targetOpacity > bubbleOpacity
+      ? Math.min(targetOpacity, bubbleOpacity + opacityStep)
+      : Math.max(targetOpacity, bubbleOpacity - opacityStep);
+    bubble.style.opacity = String(bubbleOpacity);
+    if (!wantBubble && bubbleOpacity === 0) {
+      bubble.style.display = 'none';
+      bubble.style.visibility = 'hidden';
+      return;
+    }
+    if (bubble.style.display === 'none') return;
+    const rec = entries.get('train_loco');
+    if (!rec) return;
+    _box.setFromObject(rec.group);
+    _v.set((_box.min.x + _box.max.x) / 2, _box.max.y + 0.42, (_box.min.z + _box.max.z) / 2);
+    _v.project(camera);
+    if (_v.z > 1) { bubble.style.visibility = 'hidden'; return; }
+    bubble.style.visibility = 'visible';
+    bubble.style.left = `${(_v.x * 0.5 + 0.5) * innerWidth}px`;
+    bubble.style.top = `${(-_v.y * 0.5 + 0.5) * innerHeight - 10}px`;
+  }
+
+  return {
+    collect,
+    addHitboxes,
+    arm: (delay) => { armRemaining = delay; },
+    update,
+    setHover: (h) => { hover = h; },
+    markOpened: () => {                       // 首次点击火车打开 CV：当帧静默
+      if (hasOpenedCv) return;
+      hasOpenedCv = true;
+    },
+    speedMul: () => speedMul,
+    hasOpened: () => hasOpenedCv,
+    stats: () => ({
+      targets: targets.length,
+      hasOpenedCv,
+      speedMul: +speedMul.toFixed(3),
+      intensities: targets.map((t) => +t.mat.emissiveIntensity.toFixed(3)),
+    }),
+  };
+})();
+
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (resumeModal.isOpen()) return;
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
-  renderer.domElement.style.cursor =
-    raycaster.intersectObjects(trainGroups(), true).length ? 'pointer' : '';
+  const hitTrain = raycaster.intersectObjects(trainGroups(), true).length > 0;
+  renderer.domElement.style.cursor = hitTrain ? 'pointer' : '';
+  cvGuide.setHover(hitTrain);          // hover 火车：减速 + 微亮暖黄 + 立即显示 Open CV
 });
 
 renderer.domElement.addEventListener('pointerdown', (e) => { downXY = [e.clientX, e.clientY]; });
@@ -1579,8 +1989,9 @@ renderer.domElement.addEventListener('pointerup', (e) => {
       obj = obj.parent;
     }
   }
-  // 命中列车整组（车头 + 两节车厢的任一子 mesh）→ 弹出简历，点击坐标用于开合动效
+  // 命中列车整组（车头 + 两节车厢的任一子 mesh / 透明点击盒）→ 弹出简历，点击坐标用于开合动效
   if (raycaster.intersectObjects(trainGroups(), true).length) {
+    cvGuide.markOpened();              // 首次打开 CV 后：双闪与气泡永久静默（仅内存状态）
     resumeModal.open(e.clientX, e.clientY);
   }
 });
@@ -2018,11 +2429,12 @@ function animate() {
   const t = clock.elapsedTime;
 
   if (cruising && state === 'overview') {
-    trainT = wrap01(trainT + CONFIG.train.cruiseSpeed * dt);
+    trainT = wrap01(trainT + CONFIG.train.cruiseSpeed * dt * cvGuide.speedMul());
     trainProxy.t = trainT;
   }
   updateTrain();
   smokeUpdate(dt);                                         // 车头烟囱烟团对象池
+  cvGuide.update(dt);                                      // 列车双闪引导 + Open CV 气泡
 
   if (state === 'overview' && orbit.enabled) orbit.update();
   else camera.lookAt(orbit.target);   // 行进/到站期间镜头始终注视目标点
@@ -2093,12 +2505,16 @@ window.addEventListener('resize', () => {
   sweepCrossSeasonTrees();                                 // 清跨季树：θ_mid ± 36° 安全域归位（挤则删克隆树）
   resolveTreeOverlaps();                                   // 全局重合排查（树vs石板 / 树vs树，挪移或移除克隆树）
   setupSmoke();                                            // 车头烟团对象池
+  cvGuide.collect();                                       // 收集车头灯/侧窗材质（含共用检查）
+  cvGuide.addHitboxes();                                   // 整列透明点击盒（易点中优化）
   buildUI();
   prewarmPlaceholders();
   setupDebug();
   auditIslandBounds();                                     // 最终空间自检（越界自动内收并记录）
   applySeason('overview', 0.1);
+  cvGuide.arm(2.5);                                        // 加载完成约 2.5s 后首次双闪
   animate();
   window.__SCENE_READY__ = true;
+  window.__CV_GUIDE__ = cvGuide;      // 调试自检句柄（与 __SCENE_READY__ 同级）
   console.info('[WORKS IN SEASON] ready · 按 D 或 URL 加 ?debug=true 打开调试面板');
 })();

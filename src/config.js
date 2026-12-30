@@ -10,8 +10,8 @@ export const CONFIG = {
 
   // ---- 全景初始机位 --------------------------------------------------------
   overview: {
-    // 更近更高的俯视机位：岛屿占满画面（用户确认的取景，勿随意改动）
-    camPos: [16.0, 16.9, 17.4],
+    // 参考示意图从岛屿 +X 侧俯看，保留后退后的距离与俯视高度
+    camPos: [28.38, 19.95, -0.30],
     camTarget: [0.3, -1.3, -0.3],
   },
 
@@ -113,21 +113,21 @@ export const CONFIG = {
     vehicles: [
       {
         id: 'train_loco', modelUrl: '', placeholderType: 'loco',
-        targetHeight: 0.82, scaleMultiplier: 1,
+        targetHeight: 0.82, scaleMultiplier: 1.2,
         position: [0, 0, 0], rotationDeg: [0, 0, 0], yOffset: 0,
         forwardAxis: '+Z', arcDist: 0,
       },
       {
         id: 'train_car_1', modelUrl: '', placeholderType: 'car',
-        targetHeight: 0.66, scaleMultiplier: 1,
+        targetHeight: 0.66, scaleMultiplier: 1.2,
         position: [0, 0, 0], rotationDeg: [0, 0, 0], yOffset: 0,
         forwardAxis: '+Z', arcDist: 0.021,
       },
       {
         id: 'train_car_2', modelUrl: '', placeholderType: 'car',
-        targetHeight: 0.66, scaleMultiplier: 1,
+        targetHeight: 0.66, scaleMultiplier: 1.2,
         position: [0, 0, 0], rotationDeg: [0, 0, 0], yOffset: 0,
-        forwardAxis: '+Z', arcDist: 0.042,
+        forwardAxis: '+Z', arcDist: 0.046,
       },
     ],
   },
@@ -150,32 +150,58 @@ export const CONFIG = {
   // ---- 4 个作品集站点（春夏秋冬各一，顺时针四象限分布） -----------------------
   stations: [
     {
-      id: '01', season: 'spring', seasonLabel: '春',
-      name: '教育科技', nameEn: 'EdTech Systems',
+      id: '01', season: 'spring', seasonLabel: 'Spring', seasonLabelEn: 'Spring',
+      name: 'Edu & Tools', nameEn: 'Edu & Tools',
+      // 顶部导航 / 3D 悬浮标签 / 侧栏胶囊共用「Spring · Edu & Tools」（对齐 04 英文风格）
+      navName: 'Spring · Edu & Tools', labelName: 'Spring · Edu & Tools', capsule: 'Spring · Edu & Tools',
+      flatGrid: true,             // 01 春站：去 Tab，4 作品 2×2 一屏平铺（排版参考冬站顶部）
       themeColor: '#EDB3D0',
       trackT: 0.1353,
       // 切向偏移机位：从站点侧前方看，列车（内侧轨道）与喷泉左右错开同框，不再互相遮挡
       camPos: [15.79, 6.2, 2.39], camTarget: [9.24, 2.7, 8.12],
-      intro: '为课堂与自学场景打造的教育科技产品，从 Web 系统到 Python 桌面工具，稳定、清晰、好维护。',
-      tabs: [
+      intro: 'Classroom apps and practical utilities built with web technologies and Python.',
+      works: [
         {
-          label: 'Web 系统',
-          works: [
-            { title: '课程表管理后台', image: '', desc: '排课冲突检测 · 权限分级' },
-            { title: '在线测验平台', image: '', desc: '自动批改 · 错题本与统计' },
-            { title: '校园公告系统', image: '', desc: '富文本发布 · 已读回执' },
-          ],
+          title: 'Detective Classroom',
+          category: 'Web Apps',
+          shortDesc: 'An AI detective classroom game designed for whole-class, team-based science investigations.',
+          desc: 'An AI detective classroom game designed for whole-class, team-based science investigations. Teachers host a case while student groups explore scenes, collect evidence, question suspects, and vote on a final conclusion.',
+          link: 'https://ai-detective-classroom.onrender.com/',
+          linkLabel: 'Live Demo',
+          coverBg: 'linear-gradient(#4B3F2D, #120E0B)',   // 截图上缘深棕 → 下缘黑棕
+          images: ['./images/detectiveClassroom.png'],
         },
         {
-          label: 'Python / Streamlit',
-          works: [
-            { title: '数据看板 Streamlit', image: '', desc: '上传 CSV 即刻出图 · 缓存优化' },
-            { title: '桌面整理小助手', image: '', desc: 'Tkinter GUI · 文件自动归类' },
-            { title: '天文摄影计算器', image: '', desc: '曝光堆栈参数一键换算' },
-          ],
+          title: 'LIFT Lab',
+          category: 'Web Apps',
+          shortDesc: 'An interactive STEM learning platform for elevator dispatch and computational thinking.',
+          desc: 'An interactive STEM learning platform for elevator dispatch and computational thinking. Built with HTML, CSS and JavaScript for a two-lesson S3 module, its four modules progress from modelling and controlled experiments to coding, debugging and evidence-based decision-making.',
+          link: 'https://lelionmyheart.github.io/Elevator-Dispatch-Lab/',
+          linkLabel: 'Live Demo',
+          coverBg: '#8D9CA9',                            // 截图四周实测蓝灰主色
+          images: ['./images/LIFT LAB.png'],
+        },
+        {
+          title: 'Rainwater Smart Planner',
+          category: 'Python Apps',
+          shortDesc: "A Streamlit app that turns Open-Meteo's 7-day rainfall forecast into a smart rainwater harvesting and water-use schedule.",
+          desc: "A Streamlit app that turns Open-Meteo's 7-day rainfall forecast into a smart rainwater harvesting and water-use schedule. It simulates daily rooftop tank balance and optimizes household tasks to avoid shortfalls for high-priority needs.",
+          link: 'https://rainwater-smart-planner.streamlit.app/',
+          linkLabel: 'Live Demo',
+          coverBg: 'linear-gradient(90deg, #132D3B, #153141)',   // 截图左右缘深蓝青
+          images: ['./images/Rainsmartplanner.png'],
+        },
+        {
+          title: 'WiFi Coverage',
+          category: 'Python Apps',
+          shortDesc: 'An interactive Python and Tkinter learning package that challenges Secondary 3 students to optimize campus Wi-Fi coverage by choosing three router sites.',
+          desc: 'An interactive Python and Tkinter learning package that challenges Secondary 3 students to optimize campus Wi-Fi coverage by choosing three router sites. Through a three-lesson sequence, students model coverage mathematically, code and debug the solution, and justify their design with evidence.',
+          link: 'https://github.com/Lelionmyheart/WiFi_Coverage',
+          linkLabel: 'View on GitHub',
+          coverBg: 'linear-gradient(#E2E0DC, #CECECE)',   // 截图上缘浅灰白 → 下缘灰（消底部灰条）
+          images: ['./images/wificoverage.png'],
         },
       ],
-      works: [],
       models: [
         {
           id: 'station_spring', modelUrl: './models/fountain_spring.glb', placeholderType: 'fountain',

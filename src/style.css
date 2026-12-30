@@ -164,6 +164,9 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
   border-radius: 999px;
   padding: 3px 12px;
   color: var(--ink-soft);
+  width: fit-content;         /* 01 全英胶囊：内容定宽，防换行拉伸 */
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 #panel h2 { margin: 14px 0 2px; font-size: 24px; }
 .panel-en { margin: 0 0 14px; font-size: 13px; letter-spacing: 0.12em; color: var(--ink-soft); }
@@ -210,7 +213,80 @@ body.panel-open #topbar .brand { opacity: 0; pointer-events: none; }
 .panel-works.portrait .work-card img { aspect-ratio: 3 / 4; max-height: 340px; }
 .work-card .wc-body { padding: 12px 14px 14px; border-top: 2px solid var(--theme, transparent); }
 .work-card .wc-title { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
-.work-card .wc-desc { font-size: 12px; color: var(--ink-soft); line-height: 1.6; }
+.work-card .wc-desc {
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.6;
+}
+
+/* ---- 01 春 · 全英文站：images[] 封面 / 英文斜纹占位块 / 角标 / 整卡可点 ---------------- */
+.work-card .wc-cover { position: relative; }
+.work-card.clickable { cursor: pointer; transition: transform 0.25s ease, box-shadow 0.25s ease; }
+.work-card.clickable:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(91, 74, 56, 0.16); }
+.work-card .wc-empty {
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+  background: repeating-linear-gradient(45deg,
+    color-mix(in srgb, var(--theme, #EDB3D0) 38%, #fff) 0 14px,
+    #fff 14px 28px);
+}
+.work-card .wc-badge {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--ink);                      /* 粉色只作描边/悬停填充，不做文字色 */
+  border: 1px solid var(--theme, var(--line));
+  border-radius: 999px;
+  padding: 3px 10px;
+  transition: background 0.2s ease;
+}
+.work-card.clickable:hover .wc-badge { background: color-mix(in srgb, var(--theme, #EDB3D0) 22%, #fff); }
+
+/* 01 春站 2×2 平铺：收窄网格居中，封面 8:5 贴合横向截图；柔和粉米衬底（零裁切不变形） */
+.panel-works.flat4 { grid-template-columns: repeat(2, 1fr); gap: 14px 16px; align-content: start; }
+/* 卡片同排齐平：拉伸等高 + 纵向 flex，Details › 用 margin-top:auto 顶齐底边 */
+.panel-works.flat4 .work-card { height: 100%; display: flex; flex-direction: column; }
+.panel-works.flat4 .wc-cover {
+  flex: 0 0 auto;
+  width: 100%;
+  height: clamp(130px, 18.5vh, 172px);
+  overflow: hidden;
+}
+.panel-works.flat4 .work-card img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;                    /* 零裁切、不变形 */
+  background: color-mix(in srgb, var(--theme, #EDB3D0) 10%, #FBF6EC);   /* coverBg 缺失时兜底 */
+}
+.panel-works.flat4 .work-card .wc-body { flex: 1; display: flex; flex-direction: column; padding: 8px 11px 10px; }
+.panel-works.flat4 .work-card .wc-title { margin-bottom: 2px; }
+.panel-works.flat4 .work-card .wc-desc { font-size: 11.5px; line-height: 1.55; margin-bottom: 12px; }
+.panel-works.flat4 .work-card .wc-badge { margin-top: auto; align-self: flex-start; }
+
+/* 01 春站：粉色只作装饰，顶栏文字统一深棕高对比（排版参考冬站）
+   右侧栏恢复 100vh 贴底满高（对齐 04），桌面 overflow hidden 一屏零滚动 */
+#panel.flat {
+  top: 0;
+  bottom: 0;
+  overflow: hidden;
+  padding: 40px 28px 18px;
+}
+#panel.flat .panel-no { color: var(--ink); font-size: inherit; }   /* 与 04 冬站同比例 */
+#panel.flat .panel-season { color: var(--ink); }
+#panel.flat h2 { margin: 10px 0 2px; }
+#panel.flat .panel-intro { margin-bottom: 10px; }
+/* 窄屏 ≤768px 或矮屏 <640px：回退可滚动 */
+@media (max-width: 768px), (max-height: 640px) {
+  #panel.flat { overflow-y: auto; }
+}
 
 /* ---- 04 冬站系列海报 ------------------------------------------------------------
    默认：按张数切列（3 张→3 列）；一屏排版（#panel.single）：2fr 3fr 一行 5 张 + 细分隔 */
@@ -669,3 +745,146 @@ body.ui-dim #labels, body.ui-dim #hint { opacity: 0; pointer-events: none; }
   transform: translateX(-50%) rotate(45deg);
 }
 .pond-bubble.hiding { opacity: 0; }
+.cv-bubble { transition: none; }       /* 透明度由主动画循环按 delta 驱动 */
+
+/* ---- 01 春 · 全英文站：居中作品详情弹窗（左文右图，高于灯箱 70 / 简历 60） -------------- */
+#work-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(24, 20, 16, 0.55);
+  backdrop-filter: blur(8px);
+}
+#work-modal.open { display: flex; }
+#work-modal .wm-dialog {
+  position: relative;         /* × 关闭按钮锚定窗口内部右上角 */
+  width: min(1040px, 90vw);
+  max-height: 85vh;
+  display: grid;
+  grid-template-columns: minmax(280px, 42%) 1fr;
+  gap: 28px;
+  padding: 60px 36px 30px;    /* 顶部内边距让位 ×，不遮挡右侧截图 */
+  border-radius: 18px;
+  background: #FBF6EC;
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+/* 左侧：分类小标签 + 标题 + 完整 desc + 醒目外链按钮（春站粉色点缀） */
+#work-modal .wm-left { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+#work-modal .wm-cat {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--theme, #EDB3D0);
+  border: 1px solid var(--theme, var(--line));
+  border-radius: 999px;
+  padding: 3px 12px;
+}
+#work-modal .wm-title { margin: 12px 0 10px; font-size: 24px; line-height: 1.25; color: var(--ink); }
+#work-modal .wm-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+  overflow-y: auto;
+}
+#work-modal .wm-link {
+  margin-top: auto;
+  padding-top: 18px;
+  display: inline-block;
+  background: var(--theme, var(--ink));
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  border-radius: 999px;
+  padding: 11px 22px;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+#work-modal .wm-link:hover { opacity: 0.88; transform: translateY(-1px); }
+/* 右侧：截图完整无裁切（contain）；images 为空时英文斜纹占位块 */
+#work-modal .wm-right { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#work-modal .wm-shot {
+  flex: 1;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+#work-modal .wm-shot img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+#work-modal .wm-empty {
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+  background: repeating-linear-gradient(45deg,
+    color-mix(in srgb, var(--theme, #EDB3D0) 30%, #fff) 0 16px,
+    #fff 16px 32px);
+}
+#work-modal .wm-counter {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+#work-modal button {
+  position: absolute;
+  border: 0;
+  background: rgba(91, 74, 56, 0.12);
+  color: var(--ink);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+#work-modal button:hover { background: rgba(91, 74, 56, 0.24); }
+/* × 在窗口内部右上角：浅底细描边圆钮 + 深棕高对比，留足顶部/右侧内边距不挡截图 */
+#work-modal .wm-close {
+  top: 14px;
+  right: 14px;
+  background: rgba(91, 74, 56, 0.06);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+#work-modal .wm-close:hover { background: color-mix(in srgb, var(--theme, #EDB3D0) 25%, #fff); }
+#work-modal .wm-prev { left: 22px; top: 50%; transform: translateY(-50%); }
+#work-modal .wm-next { right: 22px; top: 50%; transform: translateY(-50%); }
+
+/* 窄屏 ≤768px：回退单列，弹窗内部滚动 */
+@media (max-width: 768px) {
+  #work-modal .wm-dialog {
+    grid-template-columns: 1fr;
+    gap: 18px;
+    overflow-y: auto;
+    padding: 52px 22px 22px;    /* 顶部让位窗口内右上角 × */
+  }
+  #work-modal .wm-desc { overflow-y: visible; }
+  #work-modal .wm-link { margin-top: 16px; }
+  #work-modal .wm-shot, #work-modal .wm-empty { min-height: 200px; }
+}
