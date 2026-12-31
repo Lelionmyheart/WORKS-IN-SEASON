@@ -13,7 +13,6 @@ import { makePlaceholderCanvas } from './textures.js';
 import { buildGroundDetails } from './ground.js';
 import { initDebugPanel } from './debugPanel.js';
 import { initResumeModal } from './resumeModal.js';
-import './style.css';
 
 const wrap01 = (t) => ((t % 1) + 1) % 1;
 const rad = (d) => THREE.MathUtils.degToRad(d);
@@ -1202,6 +1201,7 @@ function makeCover(w, st) {
 function renderWorks(st, works, tabLabel) {
   const worksEl = document.getElementById('panel-works');
   worksEl.innerHTML = '';
+  worksEl.classList.remove('groups');
   worksEl.classList.toggle('portrait', !!st.portrait);
   worksEl.classList.toggle('flat4', !!st.flatGrid);   // 01 春站：2×2 一屏平铺
   works.forEach((w) => {
@@ -1228,6 +1228,74 @@ function renderWorks(st, works, tabLabel) {
     }
     card.append(cover, body);
     worksEl.appendChild(card);
+  });
+}
+
+// ---- 02 夏站 · 遊戲分組：小標複用 04 的 .ps-head/.ps-title/.ps-line 體系 ------------------
+function mkGroupCard(st, w) {
+  const card = document.createElement('div');
+  card.className = 'work-card clickable';
+  const cover = document.createElement('div');
+  cover.className = 'wc-cover';
+  if (w.cover) {
+    const img = document.createElement('img');
+    img.alt = w.title;
+    img.src = w.cover;
+    if (w.coverBg) img.style.background = w.coverBg;   // 截圖邊緣實測主色，比例差自然融入
+    img.addEventListener('error', () => {
+      const ph = document.createElement('div');
+      ph.className = 'wc-empty';
+      ph.textContent = w.title;                         // 圖缺時含項目名的簡潔佔位
+      img.replaceWith(ph);
+    }, { once: true });
+    cover.appendChild(img);
+  } else {
+    const ph = document.createElement('div');
+    ph.className = 'wc-empty';
+    ph.textContent = w.title;
+    cover.appendChild(ph);
+  }
+  const body = document.createElement('div');
+  body.className = 'wc-body';
+  const title = document.createElement('div');
+  title.className = 'wc-title';
+  title.textContent = w.title;
+  const role = document.createElement('div');
+  role.className = 'wc-role';
+  role.textContent = w.cardRole || '';
+  const desc = document.createElement('div');
+  desc.className = 'wc-desc';
+  desc.textContent = w.shortDesc || w.desc;             // 完整短介紹，零截斷
+  const badge = document.createElement('span');
+  badge.className = 'wc-badge';
+  badge.textContent = 'Watch demo';
+  body.append(title, role, desc, badge);
+  card.append(cover, body);
+  card.addEventListener('click', () => ensureWorkModal().open(w, '', st));
+  return card;
+}
+
+function renderGroups(st, groups) {
+  const worksEl = document.getElementById('panel-works');
+  worksEl.innerHTML = '';
+  worksEl.classList.remove('portrait', 'flat4');        // 本層僅為分組容器，網格在每組內
+  worksEl.classList.add('groups');                      // 覆蓋 .panel-works 的 2 列 grid 行為
+  groups.forEach((g) => {
+    const sec = document.createElement('div');
+    sec.className = 'gw-sec';
+    const head = document.createElement('div');
+    head.className = 'ps-head';                         // 複用冬站小標樣式（字號/字重/暖灰棕）
+    const t = document.createElement('span');
+    t.className = 'ps-title';
+    t.textContent = g.label;
+    const line = document.createElement('span');
+    line.className = 'ps-line';
+    head.append(t, line);
+    const grid = document.createElement('div');
+    grid.className = 'panel-works flat4 gw-grid';
+    (g.works || []).forEach((w) => grid.appendChild(mkGroupCard(st, w)));
+    sec.append(head, grid);
+    worksEl.appendChild(sec);
   });
 }
 
@@ -1361,17 +1429,74 @@ function ensureWorkModal() {
   document.body.appendChild(box);
 
   const state = { work: null, cat: '', idx: 0 };
+  let mediaEl = null;          // 正在播放的 <video> / <iframe>（關閉必停聲卸載）
+  const stopMedia = () => {
+    if (!mediaEl) return;
+    if (mediaEl.tagName === 'VIDEO') {
+      mediaEl.pause();
+      mediaEl.currentTime = 0;
+      mediaEl.removeAttribute('src');
+      mediaEl.load();
+    } else {
+      mediaEl.src = 'about:blank';          // iframe 卸載，防背景續播
+    }
+    mediaEl.remove();
+    mediaEl = null;
+  };
   const renderShot = () => {
-    const imgs = Array.isArray(state.work?.images) ? state.work.images : [];
+    const w = state.work || {};
+    const imgs = Array.isArray(w.images) ? w.images : [];
+    const videoSrc = w.videoUrl || w.embedUrl || '';
     shot.innerHTML = '';
-    if (!imgs.length) {
+    stopMedia();
+    if (videoSrc) {
+      // 16:9 影片區（懶加載）：先封面 + 播放鈕，點擊後切 <video>/<iframe>
+      const frame = document.createElement('div');
+      frame.className = 'wm-media';
+      if (w.cover) {
+        const img = document.createElement('img');
+        img.alt = w.title;
+        img.src = w.cover;
+        if (w.coverBg) img.style.background = w.coverBg;
+        img.addEventListener('error', () => img.remove(), { once: true });
+        frame.appendChild(img);
+      }
+      const play = document.createElement('button');
+      play.className = 'wm-play';
+      play.setAttribute('aria-label', 'Play video');
+      play.appendChild(document.createElement('span'));
+      play.addEventListener('click', (e) => {
+        e.stopPropagation();
+        frame.querySelector('img')?.remove();
+        play.remove();
+        if (w.videoUrl) {
+          const v = document.createElement('video');
+          v.controls = true;
+          v.autoplay = true;
+          v.playsInline = true;
+          v.src = w.videoUrl;
+          frame.appendChild(v);
+          mediaEl = v;
+          v.play()?.catch?.(() => {});      // 部分環境需顯式播放（拒絕時靜默）
+        } else {
+          const f = document.createElement('iframe');
+          f.src = w.embedUrl;
+          f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+          f.setAttribute('allowfullscreen', '');
+          frame.appendChild(f);
+          mediaEl = f;
+        }
+      });
+      frame.appendChild(play);
+      shot.appendChild(frame);
+    } else if (!imgs.length) {
       const ph = document.createElement('div');
       ph.className = 'wm-empty';
       ph.textContent = 'Screenshot preview coming soon';
       shot.appendChild(ph);
     } else {
       const img = document.createElement('img');
-      img.alt = state.work.title;
+      img.alt = w.title;
       img.src = imgs[state.idx];
       img.addEventListener('error', () => {
         const ph = document.createElement('div');
@@ -1390,17 +1515,19 @@ function ensureWorkModal() {
     const w = state.work;
     if (!w) return;
     box.style.setProperty('--theme', state.theme || '#EDB3D0');
-    cat.textContent = state.cat;
+    cat.textContent = w.tag || state.cat;
     h3.textContent = w.title;
     desc.textContent = w.desc || '';
-    link.href = w.link || '#';
-    link.textContent = w.link ? `${w.linkLabel || 'Open'} ↗` : '';
-    link.style.display = w.link ? '' : 'none';
+    const href = w.link || w.githubUrl || '';
+    link.href = href || '#';
+    link.textContent = href ? `${w.linkLabel || (w.githubUrl && !w.link ? 'GitHub' : 'Open')} ↗` : '';
+    link.style.display = href ? '' : 'none';
     renderShot();
     box.classList.add('open');
     box.setAttribute('aria-hidden', 'false');
   };
   const close = () => {
+    stopMedia();                   // 任何關閉入口：立即暫停歸零 <video>、卸載 <iframe>
     box.classList.remove('open');
     box.setAttribute('aria-hidden', 'true');
   };
@@ -1460,6 +1587,7 @@ function fitPosterRows(scope) {
 function renderSeries(st, series) {
   const worksEl = document.getElementById('panel-works');
   worksEl.innerHTML = '';
+  worksEl.classList.remove('groups');
   worksEl.classList.toggle('portrait', !!st.portrait);
   const flat = [];          // 海报灯箱列表
   const animList = [];      // 动画灯箱列表
@@ -1577,7 +1705,8 @@ function showPanel(i) {
   const st = CONFIG.stations[i];
   panel.style.setProperty('--theme', st.themeColor || '#D98E6C');
   panel.classList.toggle('single', !!st.singleScreen);      // 04 一屏零滚动排版
-  panel.classList.toggle('flat', !!st.flatGrid);            // 01 春站 2×2 平铺高对比排版
+  panel.classList.toggle('flat', !!st.flatGrid);            // 01/02 flatGrid 站：100vh 一屏零滚动
+  panel.classList.toggle('grp', !!(st.groups && st.groups.length));   // 02 分組站：再收緊一檔
   document.getElementById('panel-no').textContent = st.id;
   document.getElementById('panel-season').textContent = st.capsule || `${st.seasonLabelEn || st.seasonLabel} · ${st.nameEn}`;
   document.getElementById('panel-title').textContent = st.name;
@@ -1593,6 +1722,10 @@ function showPanel(i) {
     // 04 冬站：三段一屏（两段海报 + 逐帧动画封面），点开进灯箱
     tabsEl.style.display = 'none';
     renderSeries(st, st.series);
+  } else if (st.groups && st.groups.length) {
+    // 02 夏站：Unity / Unreal Engine 分組小標（複用 04 樣式）+ 2×2 卡片，點卡片進燈箱
+    tabsEl.style.display = 'none';
+    renderGroups(st, st.groups);
   } else if (st.tabs && st.tabs.length) {
     tabsEl.style.display = 'flex';
     const activate = (ti) => {
@@ -1611,19 +1744,19 @@ function showPanel(i) {
     renderWorks(st, st.works);
   }
 
-  // 01 春 · 全英文站：底部 Previous / Next 与 Back 链接整体隐藏（顶部四季导航 + 右上角 × 保留）
-  const isEN = st.id === '01';
+  // flatGrid 站（01 春 / 02 夏 · 全英文）：底部 Previous / Next 与 Back 链接整体隐藏（顶部四季导航 + 右上角 × 保留）
+  const isFlat = !!st.flatGrid;
   const btnRow = document.getElementById('btn-prev').parentElement;
   const actions = btnRow.parentElement;
-  actions.style.display = isEN ? 'none' : '';
-  if (!isEN) {
+  actions.style.display = isFlat ? 'none' : '';
+  if (!isFlat) {
     document.getElementById('btn-overview').textContent = '返回全景';
     document.getElementById('btn-overview').className = 'btn primary';
     btnRow.style.display = '';
     document.getElementById('btn-prev').textContent = '← 上一站';
     document.getElementById('btn-next').textContent = '下一站 →';
   }
-  document.getElementById('panel-close').title = isEN ? 'Back to Overview (Esc)' : '返回全景 (Esc)';
+  document.getElementById('panel-close').title = isFlat ? 'Back to Overview (Esc)' : '返回全景 (Esc)';
   document.getElementById('btn-prev').onclick = () => goToStation((i + CONFIG.stations.length - 1) % CONFIG.stations.length);
   document.getElementById('btn-next').onclick = () => goToStation((i + 1) % CONFIG.stations.length);
   panel.classList.add('open');

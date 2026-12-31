@@ -234,17 +234,78 @@ export const CONFIG = {
       ],
     },
     {
-      id: '02', season: 'summer', seasonLabel: '夏',
-      name: '游戏作品', nameEn: 'Games',
+      id: '02', season: 'summer', seasonLabel: 'Summer', seasonLabelEn: 'Summer',
+      name: 'Games', nameEn: 'Games',
+      // 顶部导航 / 3D 悬浮标签 / 侧栏胶囊共用「Summer · Games」（对齐 01/04 英文风格）
+      navName: 'Summer · Games', labelName: 'Summer · Games', capsule: 'Summer · Games',
+      flatGrid: true,             // 02 夏站：分組小標 + 2×2 卡片 100vh 一屏零滚动
       themeColor: '#9AD375',
       trackT: 0.3855,
       camPos: [2.36, 6.8, -15.79], camTarget: [8.11, 3.3, -9.26],
-      intro: '轻松向的独立小游戏与交互原型，在茂盛的树荫下慢慢打磨手感与关卡。',
-      works: [
-        { title: '海岛跳跳乐', image: '', desc: '平台跳跃原型 · 关卡与手感打磨' },
-        { title: '街机厅物语', image: '', desc: '复古像素风经营小游戏' },
-        { title: '椰林弹珠台', image: '', desc: '物理弹珠 · 积分与挑战模式' },
+      intro: 'Gameplay mechanics, card preparation, and cinematic encounters built with Unity and Unreal Engine.',
+      // 02 夏站 · 遊戲欄目：Unity / Unreal Engine 上下兩組（小標複用 04 冬站樣式）
+      // coverBg 為封面截圖上下緣實測主色（比例差自然融入）；videoUrl 預留本地 mp4，embedUrl/githubUrl 預留
+      groups: [
+        {
+          label: 'Unity • 2 Projects',
+          works: [
+            {
+              title: 'Unity Cook Kitchen',
+              cardRole: 'Gameplay Development',
+              tag: 'Unity · Gameplay Development',
+              shortDesc: 'A Unity cooking game built around back kitchen gameplay, where the opening level guides players to add ingredients and seasonings step by step.',
+              desc: 'A Unity cooking game built around back kitchen gameplay, where the opening level guides players to add ingredients and seasonings step by step. Different combinations of ingredients, prepared under the game\'s cooking rules, produce different finished dishes.',
+              cover: './images/unity_cook.png',
+              coverBg: 'linear-gradient(#C5C4B2, #B9A281)',
+              videoUrl: './animations/Unity_Cook.mp4',
+              embedUrl: '',
+              githubUrl: '',
+            },
+            {
+              title: 'Unity Cook Card',
+              cardRole: 'Card Selection System',
+              tag: 'Unity · Card Selection System',
+              shortDesc: 'A Unity card selection screen that serves as the preparation step before cooking begins.',
+              desc: 'A Unity card selection screen that serves as the preparation step before cooking begins. Players browse their cards and choose the ones they want based on the attributes and skills they need for the level.',
+              cover: './images/unity_card.png',
+              coverBg: 'linear-gradient(#11100E, #BFB096)',
+              videoUrl: './animations/Unity_Card.mp4',
+              embedUrl: '',
+              githubUrl: '',
+            },
+          ],
+        },
+        {
+          label: 'Unreal Engine • 2 Projects',
+          works: [
+            {
+              title: 'UE Cook Game',
+              cardRole: 'Cooking Gameplay',
+              tag: 'Unreal Engine · Cooking Gameplay',
+              shortDesc: 'Players prepare the dishes customers order, following different preparation rules for each dish category, and send the finished dishes over to them.',
+              desc: 'Players prepare the dishes customers order, following different preparation rules for each dish category, and send the finished dishes over to them. Each customer has a mood value, and serving them while their mood is higher earns more money.',
+              cover: './images/UE_cook.png',
+              coverBg: 'linear-gradient(#3C78AC, #C3916D)',
+              videoUrl: './animations/COOK.mp4',
+              embedUrl: '',
+              githubUrl: '',
+            },
+            {
+              title: 'Monster Animation',
+              cardRole: 'Camera & Environment',
+              tag: 'Unreal Engine · Camera & Environment',
+              shortDesc: 'An Unreal Engine animation showcasing a confrontation with a monster.',
+              desc: 'An Unreal Engine animation showcasing a confrontation with a monster. Camera movement and environment design shape how the encounter unfolds.',
+              cover: './images/UE_monster.png',
+              coverBg: 'linear-gradient(#000000, #E7D6B8)',
+              videoUrl: './animations/人兽对战奔跑.mp4',
+              embedUrl: '',
+              githubUrl: '',
+            },
+          ],
+        },
       ],
+      works: [],
       models: [
         {
           id: 'station_summer', modelUrl: '', placeholderType: 'big_tree',
@@ -318,7 +379,7 @@ export const CONFIG = {
       ],
       // 逐帧动画（侧栏仅封面入口，点击进全屏灯箱播放）
       animations: [
-        { title: 'Four Seasons Rhapsody', desc: 'Frame-by-Frame', meta: '0:30', media: './animations/四季狂想.mp4', poster: '' },
+        { title: 'Four Seasons Rhapsody', desc: 'Frame-by-Frame', meta: '0:30', media: './animations/四季狂想.mp4', poster: './images/四季狂想封面.png' },
       ],
       works: [
         { title: '樱花祭主视觉', image: '', desc: '春季市集海报 · 柔粉单色印刷感' },
